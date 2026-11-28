@@ -14,6 +14,45 @@ set -u -o pipefail
 
 readonly ORCATREE_VERSION=0.1.0
 
+# Flags orcatree defines itself. A mode can't have one of these names.
+readonly BUILTIN_FLAGS='project skill issue branch base model effort bg child dry-run json help version'
+
+# The jq program that checks a config file, converted to JSON by yq, against the schema. It prints
+# every problem it finds, joined with "; ", or nothing when the file is fine.
+# shellcheck disable=SC2016 # $names are jq variables, not shell ones
+readonly CONFIG_CHECK='
+  def is_name: test("^[a-z0-9]+(-[a-z0-9]+)*$");
+  def is_skill: test("^[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9][A-Za-z0-9._-]*)?$");
+  ($builtins | split(" ")) as $builtins
+  | [ if . == null then empty
+      elif type != "object" then "the file must be a map with a modes key"
+      else
+        (keys[] | select(. != "modes") | "unknown key \"\(.)\" (the only top-level key is modes)"),
+        (.modes | if . == null then empty
+          elif type != "object" then "modes must be a map from mode names to modes"
+          else to_entries[] | .key as $name | .value as $mode
+            | if ($name | is_name | not) then
+                "mode \"\($name)\": mode names are lowercase letters, digits and hyphens"
+              elif ($builtins | any(. == $name)) then
+                "mode \"\($name)\" would shadow the built-in --\($name)"
+              elif ($mode | type) != "object" then
+                "mode \"\($name)\" must be a map with a skill key"
+              else
+                ($mode | keys[] | select(. != "skill" and . != "prefix")
+                  | "mode \"\($name)\": unknown key \"\(.)\" (a mode has skill and prefix)"),
+                (if ($mode.skill | type) != "string" then "mode \"\($name)\" needs a skill"
+                  elif ($mode.skill | is_skill | not) then
+                    "mode \"\($name)\": \"\($mode.skill)\" isn'"'"'t a skill name (leave out the slash)"
+                  else empty end),
+                (if $mode.prefix == null then empty
+                  elif ($mode.prefix | type) != "string" or ($mode.prefix | is_name | not) then
+                    "mode \"\($name)\": a prefix is lowercase letters, digits and hyphens"
+                  else empty end)
+              end
+          end)
+      end ]
+  | join("; ")'
+
 opt_project='' opt_skill='' opt_issue='' opt_branch='' opt_base='' opt_model='' opt_effort=''
 opt_bg=0 opt_child=0 opt_dry_run=0 opt_json=0 opt_help=0 opt_version=0
 mode_flags=() # --<name> flags that aren't built in. Each one has to name a mode.
@@ -25,6 +64,9 @@ orca_out='' orca_error=''
 projects_json=''
 project_id='' project_name='' repo_id='' repo_path=''
 current_worktree_id='' current_worktree_json='' folder_project=''
+user_config='' repo_config='' config_modes='' config_error=''
+modes_json='{}' # every mode this run can use: {name: {skill, prefix, file, replaces}}
+mode_name='' skill='' prefix=''
 
 # Set right before `orca worktree create` runs. From then on a failure exits 1 instead of 2.
 orca_asked_to_create=0
@@ -190,6 +232,7 @@ check_dependencies() {
   for cmd in orca claude jq git; do
     command -v "$cmd" >/dev/null 2>&1 || fail missing_dependency "$cmd isn't on PATH"
   done
+  check_yq
 }
 
 # make_run_dir: a temp dir for this run, removed when the script exits.
@@ -321,13 +364,267 @@ resolve_project() {
 }
 
 # ---------------------------------------------------------------------------------------------
+# Config and modes
+
+# yq_problem: print what's wrong with the yq on PATH, or nothing when it's mikefarah's yq v4.
+# The Python yq has the same name but can't read the config the same way.
+yq_problem() {
+  local version
+  if ! command -v yq >/dev/null 2>&1; then
+    printf "yq isn't on PATH. Install mikefarah's yq v4 with: brew install yq"
+    return
+  fi
+  version=$(yq --version 2>&1)
+  case $version in
+    *mikefarah*' version v4.'* | *mikefarah*' version 4.'*) ;;
+    *) printf "the yq on PATH isn't mikefarah's yq v4 (it says \"%s\"). Install it with: brew install yq" "$(trim "$version")" ;;
+  esac
+}
+
+check_yq() {
+  local problem
+  problem=$(yq_problem)
+  [ -z "$problem" ] || fail missing_dependency "$problem"
+}
+
+config_paths() {
+  user_config=${XDG_CONFIG_HOME:-$HOME/.config}/orcatree/config.yaml
+  repo_config=''
+  [ -n "$repo_path" ] && repo_config=$repo_path/.orcatree.yaml
+}
+
+# read_config <file>: check <file> against the schema and put its modes, as a JSON object, in
+# config_modes. A missing file has no modes. On a problem it returns 1, with the reason in
+# config_error.
+read_config() {
+  local file=$1 json problems
+  config_modes='{}' config_error=''
+  [ -n "$file" ] && [ -e "$file" ] || return 0
+  if ! json=$(yq -o=json '.' "$file" 2>&1); then
+    config_error="$(tildify "$file") isn't valid YAML: $(trim "$json")"
+    return 1
+  fi
+  if ! problems=$(jq -r --arg builtins "$BUILTIN_FLAGS" "$CONFIG_CHECK" <<<"$json" 2>&1); then
+    config_error="$(tildify "$file") couldn't be checked: $(trim "$problems")"
+    return 1
+  fi
+  if [ -n "$problems" ]; then
+    config_error="$(tildify "$file"): $problems"
+    return 1
+  fi
+  config_modes=$(jq -c '.modes // {}' <<<"$json")
+}
+
+# merge_modes <user modes> <repo modes>: print the modes this run can use. When both files
+# define a mode, the repo's wins and is marked as replacing the user's.
+merge_modes() {
+  jq -cn --argjson user "$1" --argjson repo "$2" \
+    --arg user_file "$user_config" --arg repo_file "$repo_config" '
+    ($user | with_entries(.value += {file: $user_file, replaces: false}))
+    + ($repo | with_entries(.key as $k | .value += {file: $repo_file, replaces: ($user | has($k))}))
+    | with_entries(.value.prefix //= .key)'
+}
+
+# load_modes: read your config, then the project's .orcatree.yaml from its main checkout. Reading
+# the main checkout means the mode is known before the worktree exists.
+load_modes() {
+  local user_modes
+  config_paths
+  read_config "$user_config" || fail config_invalid "$config_error"
+  user_modes=$config_modes
+  read_config "$repo_config" || fail config_invalid "$config_error"
+  modes_json=$(merge_modes "$user_modes" "$config_modes")
+}
+
+mode_list() {
+  jq -r 'keys | map("--" + .) | join(", ")' <<<"$modes_json"
+}
+
+# slugify <text>: lowercase <text> and turn every run of other characters into one hyphen.
+slugify() {
+  local s
+  s=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9' '-' | tr -s '-')
+  s=${s#-}
+  printf '%s' "${s%-}"
+}
+
+# tildify <path>: show a path under $HOME with ~.
+tildify() {
+  case $1 in
+    "$HOME"/*) printf '~%s' "${1#"$HOME"}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+# select_mode: pick the mode from the mode flags or --skill. Only one slash command can start the
+# prompt, and these skills usually set disable-model-invocation, so Claude couldn't start a
+# second one itself. That makes two mode flags in one run (counting --skill) a usage error.
+select_mode() {
+  local name flags=() hint
+  for name in ${mode_flags[@]+"${mode_flags[@]}"}; do
+    if [ "$(jq -r --arg name "$name" 'has($name)' <<<"$modes_json")" != true ]; then
+      hint='No modes are defined for this project.'
+      [ "$modes_json" = '{}' ] || hint="Modes here: $(mode_list)."
+      fail usage "unknown option --$name. $hint"
+    fi
+    case " ${flags[*]-} " in
+      *" --$name "*) ;;
+      *) flags+=("--$name") ;;
+    esac
+  done
+  [ -n "$opt_skill" ] && flags+=(--skill)
+  if [ ${#flags[@]} -gt 1 ]; then
+    fail multiple_modes "only one mode can start a run, but this one has ${flags[*]}"
+  fi
+
+  if [ ${#mode_flags[@]} -gt 0 ]; then
+    mode_name=${mode_flags[0]}
+    skill=$(jq -r --arg name "$mode_name" '.[$name].skill' <<<"$modes_json")
+    prefix=$(jq -r --arg name "$mode_name" '.[$name].prefix' <<<"$modes_json")
+    if [ "$(jq -r --arg name "$mode_name" '.[$name].replaces' <<<"$modes_json")" = true ]; then
+      warn "the --$mode_name mode in $(tildify "$repo_config") replaces the one in $(tildify "$user_config")"
+    fi
+  elif [ -n "$opt_skill" ]; then
+    # --skill works like a mode named after the skill.
+    skill=${opt_skill#/}
+    local re='^[A-Za-z0-9][A-Za-z0-9._-]*(:[A-Za-z0-9][A-Za-z0-9._-]*)?$'
+    [[ $skill =~ $re ]] || fail usage "--skill \"$opt_skill\" isn't a skill name"
+    prefix=$(slugify "${skill#*:}")
+  fi
+  [ -n "$prefix" ] || prefix=lead
+}
+
+# find_skill <name>: succeed when a Claude session in this project would find the skill or
+# command <name>. A plugin:skill name is looked up in that installed plugin.
+find_skill() {
+  local name=$1 config_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+  case $name in
+    *:*) find_plugin_skill "$config_dir" "${name%%:*}" "${name#*:}" ;;
+    *)
+      [ -f "$config_dir/skills/$name/SKILL.md" ] || [ -f "$repo_path/.claude/skills/$name/SKILL.md" ] ||
+        [ -f "$config_dir/commands/$name.md" ] || [ -f "$repo_path/.claude/commands/$name.md" ]
+      ;;
+  esac
+}
+
+# find_plugin_skill <config dir> <plugin> <skill>: look in every install of <plugin> that a
+# session in this project loads: user-scoped ones, and those scoped to this repo.
+find_plugin_skill() {
+  local registry=$1/plugins/installed_plugins.json plugin=$2 name=$3 dir
+  [ -f "$registry" ] || return 1
+  while IFS= read -r dir; do
+    [ -n "$dir" ] || continue
+    if [ -f "$dir/skills/$name/SKILL.md" ] || [ -f "$dir/commands/$name.md" ] ||
+      { [ "$name" = "$plugin" ] && [ -f "$dir/SKILL.md" ]; }; then
+      return 0
+    fi
+  done < <(jq -r --arg plugin "$plugin" --arg repo "$repo_path" '
+    .plugins // {} | to_entries[] | select(.key | split("@")[0] == $plugin)
+    | .value | (if type == "array" then .[] else . end)
+    | select(.scope == null or .scope == "user" or .projectPath == $repo)
+    | .installPath // empty' "$registry" 2>/dev/null)
+  return 1
+}
+
+check_skill() {
+  local config_dir what
+  [ -n "$skill" ] || return 0
+  find_skill "$skill" && return 0
+  config_dir=$(tildify "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")
+  what='--skill'
+  [ -n "$mode_name" ] && what="the --$mode_name mode"
+  case $skill in
+    *:*) fail skill_not_found "$what starts /$skill, but no installed ${skill%%:*} plugin has a skill or command named ${skill#*:}" ;;
+    *) fail skill_not_found "$what starts /$skill, but there's no $skill skill or command in $config_dir/skills, $config_dir/commands, $(tildify "$repo_path")/.claude/skills or $(tildify "$repo_path")/.claude/commands" ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------------------------
+# Help
+
+# help_modes: list the modes available where you are, as part of --help. This never starts Orca,
+# and a problem only leaves modes out of the list.
+help_modes() {
+  local problem user_modes repo_modes='{}' heading found
+  for problem in jq orca; do
+    command -v "$problem" >/dev/null 2>&1 || {
+      printf '\nModes: install %s to list them.\n' "$problem"
+      return
+    }
+  done
+  problem=$(yq_problem)
+  if [ -n "$problem" ]; then
+    printf '\nModes: %s\n' "$problem"
+    return
+  fi
+  make_run_dir
+  if orca_reachable; then
+    # A failed lookup only exits this subshell, and its error is dropped. The result comes out
+    # on fd 3.
+    found=$(
+      {
+        load_projects
+        if [ -n "$opt_project" ]; then
+          match_project "$opt_project" --project
+        elif project_from_folder; then
+          use_project "$folder_project"
+        elif [ -n "${ORCATREE_DEFAULT_PROJECT:-}" ]; then
+          match_project "$ORCATREE_DEFAULT_PROJECT" ORCATREE_DEFAULT_PROJECT
+        fi
+        printf '%s\t%s' "$project_name" "$repo_path" >&3
+      } 3>&1 >/dev/null 2>&1
+    ) || found=''
+    if [ -n "$found" ]; then
+      project_name=${found%%$'\t'*}
+      repo_path=${found#*$'\t'}
+    fi
+  fi
+  config_paths
+  read_config "$user_config" || warn "$config_error"
+  user_modes=$config_modes
+  if read_config "$repo_config"; then repo_modes=$config_modes; else warn "$config_error"; fi
+  modes_json=$(merge_modes "$user_modes" "$repo_modes")
+
+  if [ "$opt_json" = 1 ]; then
+    jq -n --arg project "$project_name" --argjson modes "$modes_json" '{
+      project: (if $project == "" then null else $project end),
+      modes: [$modes | to_entries[] | {name: .key, skill: .value.skill, prefix: .value.prefix,
+        file: .value.file, replaces: .value.replaces}]}'
+    return
+  fi
+  heading='Your modes'
+  [ -n "$project_name" ] && heading="Modes in $project_name"
+  if [ "$modes_json" = '{}' ]; then
+    printf '\n%s: none yet. Define them in %s' "$heading" "$(tildify "$user_config")"
+    [ -n "$repo_config" ] && printf ' or %s' "$(tildify "$repo_config")"
+    printf '.\n'
+    return
+  fi
+  printf '\n%s:\n' "$heading"
+  jq -r --arg user_file "$user_config" 'to_entries[] | [.key, .value.skill,
+      if .value.file == $user_file then "your config"
+      elif .value.replaces then ".orcatree.yaml, replacing yours"
+      else ".orcatree.yaml" end] | @tsv' <<<"$modes_json" |
+    while IFS=$'\t' read -r name mode_skill source; do
+      printf '  %-18s /%-22s %s\n' "--$name" "$mode_skill" "$source"
+    done
+}
+
+# ---------------------------------------------------------------------------------------------
 # Results
 
 print_dry_run() {
   if [ "$opt_json" = 1 ]; then
-    jq -n --arg project "$project_name" '{project: $project, dryRun: true}'
+    jq -n --arg project "$project_name" --arg mode "$mode_name" --arg skill "$skill" '
+      def nullable: if . == "" then null else . end;
+      {project: $project, mode: ($mode | nullable), skill: ($skill | nullable), dryRun: true}'
   else
-    printf 'project  %s (%s)\n' "$project_name" "$repo_path"
+    printf 'project  %s (%s)\n' "$project_name" "$(tildify "$repo_path")"
+    if [ -n "$mode_name" ]; then
+      printf 'mode     --%s (/%s)\n' "$mode_name" "$skill"
+    elif [ -n "$skill" ]; then
+      printf 'mode     --skill /%s\n' "$skill"
+    fi
   fi
 }
 
@@ -347,7 +644,8 @@ main() {
     exit 0
   fi
   if [ "$opt_help" = 1 ]; then
-    usage
+    [ "$opt_json" = 1 ] || usage
+    help_modes
     exit 0
   fi
 
@@ -356,6 +654,9 @@ main() {
   make_run_dir
   ensure_orca
   resolve_project
+  load_modes
+  select_mode
+  check_skill
 
   if [ "$opt_dry_run" = 1 ]; then
     print_dry_run

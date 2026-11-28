@@ -1,0 +1,7 @@
+# A repo config, installed as <main checkout>/.orcatree.yaml.
+modes:
+  dispatch:
+    skill: dispatch
+    prefix: manager
+  grill:
+    skill: grill-hard

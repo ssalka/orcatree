@@ -1,0 +1,6 @@
+# A user config, installed as ~/.config/orcatree/config.yaml.
+modes:
+  grill:
+    skill: grill-me
+  proto:
+    skill: prototype
