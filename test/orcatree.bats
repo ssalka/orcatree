@@ -955,8 +955,7 @@ Would run:
 }
 
 @test "the prompt file's path is quoted in the command when it needs to be" {
-  export XDG_STATE_HOME="$ROOT/state dir/it's"
-  run dry 'Fix ENG-812'
+  XDG_STATE_HOME="$ROOT/state dir/it's" run dry 'Fix ENG-812'
   jq -e --arg file "'$ROOT/state dir/it'\\''s/orcatree/prompts/lead-eng-812.md'" \
     '.commands[1][-2] == "claude --name lead-eng-812 -- \"$(cat \($file))\""' <<<"$output"
 }
@@ -1003,4 +1002,162 @@ Would run:
   run dry -- --grill is a word here
   jq -e '.session == "lead-weissman-score-panel"' <<<"$output"
   jq -e '.[-1] == "--grill is a word here"' "$FAKE_LOG_DIR/claude.log"
+}
+
+# ---------------------------------------------------------------------------------------------
+# Creating the worktree and launching Claude
+
+# orca_calls <subcommand>: the logged orca calls for a subcommand such as "worktree create".
+orca_calls() {
+  jq -c --arg cmd "$1" 'select(.[0:2] == ($cmd | split(" ")))' "$FAKE_LOG_DIR/orca.log"
+}
+
+@test "a run creates the worktree, writes the prompt file and starts Claude in it" {
+  both_configs
+  run --separate-stderr orcatree --proto 'Rework the score panel (ENG-812)'
+  [ "$status" -eq 0 ]
+  [ "$output" = "worktree  $ROOT/workspaces/eng-812-weissman-score-panel
+branch    eng-812-weissman-score-panel
+session   proto-eng-812
+terminal  term_fake-1" ]
+
+  [ "$(orca_calls 'worktree create')" = '["worktree","create","--name","eng-812-weissman-score-panel","--project","github:pied-piper/pied-piper","--json","--no-parent","--activate","--linear-issue","ENG-812"]' ]
+  local file=$XDG_STATE_HOME/orcatree/prompts/proto-eng-812.md
+  [ "$(orca_calls 'terminal create')" = "$(json_array terminal create \
+    --worktree "path:$ROOT/workspaces/eng-812-weissman-score-panel" --title proto-eng-812 --focus \
+    --command "claude --name proto-eng-812 -- \"\$(cat $file)\"" --json)" ]
+  [ "$(cat "$file")" = '/prototype Rework the score panel (ENG-812)' ]
+}
+
+# json_array <args...>: the args as a compact JSON array.
+json_array() {
+  jq -cn '$ARGS.positional' --args -- "$@"
+}
+
+@test "--json prints the result" {
+  run --separate-stderr orcatree --json 'Rework the score panel (ENG-812)'
+  [ "$status" -eq 0 ]
+  jq -e --arg root "$ROOT" --arg state "$XDG_STATE_HOME" '. == {
+    project: "pied-piper", mode: null, skill: null, issue: "ENG-812",
+    branch: "eng-812-weissman-score-panel", session: "lead-eng-812",
+    worktree: {
+      id: "r-pied-piper::\($root)/workspaces/eng-812-weissman-score-panel",
+      path: "\($root)/workspaces/eng-812-weissman-score-panel"},
+    terminal: "term_fake-1",
+    promptFile: "\($state)/orcatree/prompts/lead-eng-812.md"}' <<<"$output"
+}
+
+@test "the branch comes from Orca's reply, which adds a suffix when the name is taken" {
+  FAKE_ORCA_BRANCH_SUFFIX=-2 run --separate-stderr orcatree --json 'Fix it'
+  [ "$status" -eq 0 ]
+  jq -e '.branch == "weissman-score-panel-2"' <<<"$output"
+}
+
+@test "--bg creates the worktree without switching Orca to it" {
+  run orcatree --bg 'Fix it'
+  [ "$status" -eq 0 ]
+  run ! grep -q -e '"--activate"' -e '"--focus"' "$FAKE_LOG_DIR/orca.log"
+}
+
+@test "without a mode the prompt file is just the prompt" {
+  run orcatree 'Fix it'
+  [ "$(cat "$XDG_STATE_HOME/orcatree/prompts/lead-weissman-score-panel.md")" = 'Fix it' ]
+}
+
+@test "the launch command hands Claude the whole prompt as one argument, quotes and all" {
+  both_configs
+  local prompt
+  prompt=$'Fix "this" and \'that\', $HOME, `ls` and \\n\nacross lines -- really'
+  FAKE_ORCA_RUN_COMMAND=1 run orcatree --grill --model opus "$prompt"
+  [ "$status" -eq 0 ]
+  json_array --name grill-weissman-score-panel --model opus -- "/grill-hard $prompt" \
+    >"$ROOT/expected"
+  [ "$(tail -n 1 "$FAKE_LOG_DIR/claude.log")" = "$(cat "$ROOT/expected")" ]
+  [ "$(tail -n 1 "$FAKE_LOG_DIR/claude-cwd.log")" = "$ROOT/workspaces/weissman-score-panel" ]
+}
+
+@test "the prompt file stays after the run" {
+  run orcatree 'Fix ENG-812'
+  [ -f "$XDG_STATE_HOME/orcatree/prompts/lead-eng-812.md" ]
+}
+
+@test "a failed worktree create exits 1 without starting Claude" {
+  FAKE_ORCA_FAIL='worktree create' run --separate-stderr orcatree --json 'Fix it'
+  [ "$status" -eq 1 ]
+  jq -e '. == {error: {code: "worktree_create_failed",
+    message: "orca worktree create failed: fake orca was told to fail worktree create"}}' <<<"$output"
+  [ -z "$(orca_calls 'terminal create')" ]
+}
+
+@test "a failed launch exits 1, and the output names the worktree and how to start Claude" {
+  FAKE_ORCA_FAIL='terminal create' run --separate-stderr orcatree --json 'Fix it'
+  [ "$status" -eq 1 ]
+  jq -e '.error.code == "launch_failed"' <<<"$output"
+  jq -e --arg path "$ROOT/workspaces/weissman-score-panel" '.worktree.path == $path' <<<"$output"
+  jq -e '.error.message | test("To start Claude there yourself: cd .* && claude --name lead-weissman-score-panel -- ")' <<<"$output"
+}
+
+@test "a failure after the worktree exists names it in the text output too" {
+  FAKE_ORCA_FAIL='terminal create' run orcatree 'Fix it'
+  [ "$status" -eq 1 ]
+  [[ $output == *"The worktree is at $ROOT/workspaces/weissman-score-panel."* ]]
+}
+
+# ---------------------------------------------------------------------------------------------
+# Waiting for .worktreeinclude
+
+# includes <lines>: write pied-piper's .worktreeinclude, and gitignore and create .env files and
+# .mcp.json in its main checkout.
+includes() {
+  local main=$ROOT/repos/pied-piper
+  printf '%s\n' "$@" >"$main/.worktreeinclude"
+  printf '%s\n' '.env' '.mcp.json' 'missing.env' >"$main/.gitignore"
+  mkdir -p "$main/packages/api"
+  echo 'SECRET=1' >"$main/packages/api/.env"
+  echo '{}' >"$main/.mcp.json"
+  echo 'tracked' >"$main/tracked.txt"
+}
+
+@test "the launch waits until Orca has copied the .worktreeinclude files" {
+  includes '# copied by Orca' packages/api/.env ./.mcp.json
+  FAKE_ORCA_COPY=later run --separate-stderr orcatree 'Fix it'
+  [ "$status" -eq 0 ]
+  [[ $stderr == *'waiting for Orca to copy packages/api/.env, .mcp.json into the new worktree'* ]]
+  [ -f "$ROOT/workspaces/weissman-score-panel/packages/api/.env" ]
+  [ -n "$(orca_calls 'terminal create')" ]
+}
+
+@test "files already copied mean no wait" {
+  includes packages/api/.env .mcp.json
+  run --separate-stderr orcatree 'Fix it'
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}
+
+@test "globs, negations, tracked files and missing files aren't waited for, as Orca skips them" {
+  includes '*.env' '!packages/api/.env' 'packages/*' tracked.txt missing.env
+  FAKE_ORCA_COPY=never ORCATREE_SETUP_TIMEOUT=0 run --separate-stderr orcatree 'Fix it'
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+}
+
+@test "after the setup timeout the run exits 1 with the worktree and how to start Claude" {
+  includes packages/api/.env .mcp.json
+  FAKE_ORCA_COPY=never ORCATREE_SETUP_TIMEOUT=1 run --separate-stderr orcatree --json 'Fix it'
+  [ "$status" -eq 1 ]
+  jq -e '.error.code == "setup_timeout"' <<<"$output"
+  jq -e '.error.message | startswith("Orca still hadn'"'"'t copied packages/api/.env, .mcp.json from .worktreeinclude after 1s.")' <<<"$output"
+  jq -e '.worktree.path | endswith("/workspaces/weissman-score-panel")' <<<"$output"
+  [ -z "$(orca_calls 'terminal create')" ]
+  # The prompt file is already there, so the command in the message works.
+  [ -f "$XDG_STATE_HOME/orcatree/prompts/lead-weissman-score-panel.md" ]
+}
+
+@test "the exit status is 0 on success, 2 before anything is created and 1 after" {
+  run orcatree 'Fix it'
+  [ "$status" -eq 0 ]
+  run orcatree --project nope 'Fix it'
+  [ "$status" -eq 2 ]
+  FAKE_ORCA_FAIL='terminal create' run orcatree 'Fix it'
+  [ "$status" -eq 1 ]
 }

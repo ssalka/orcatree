@@ -7,9 +7,6 @@
 # mapfile and the other bash 4 features. Under `set -u`, bash 3.2 calls "${a[@]}" unbound when
 # the array is empty, so arrays that can be empty are expanded as ${a[@]+"${a[@]}"}.
 
-# The options parsed here are used by the steps still to be built.
-# shellcheck disable=SC2034,SC2329
-
 set -u -o pipefail
 
 readonly ORCATREE_VERSION=0.1.0
@@ -62,7 +59,7 @@ prompt_given=0 # 1 when the prompt came from arguments, which always win over st
 run_dir=''
 orca_out='' orca_error=''
 projects_json=''
-project_id='' project_name='' repo_id='' repo_path=''
+project_id='' project_name='' repo_path=''
 current_worktree_id='' current_worktree_json='' folder_project=''
 user_config='' repo_config='' config_modes='' config_error=''
 modes_json='{}' # every mode this run can use: {name: {skill, prefix, file, replaces}}
@@ -311,11 +308,11 @@ make_run_dir() {
   trap 'rm -rf "$run_dir"' EXIT
 }
 
-# orca_json <args...>: run `orca <args> --json`. On success the JSON is in orca_out. On failure
-# it returns 1 with Orca's error message in orca_error.
-orca_json() {
+# orca_call <command...>: run an orca command that prints JSON. On success the JSON is in
+# orca_out. On failure it returns 1 with Orca's error message in orca_error.
+orca_call() {
   local status
-  orca_out=$(orca "$@" --json 2>"$run_dir/orca.err")
+  orca_out=$("$@" 2>"$run_dir/orca.err")
   status=$?
   if [ "$status" = 0 ] && [ "$(jq -r '.ok == true' <<<"$orca_out" 2>/dev/null)" = true ]; then
     orca_error=''
@@ -323,8 +320,13 @@ orca_json() {
   fi
   orca_error=$(jq -r '.error.message // empty' <<<"$orca_out" 2>/dev/null)
   [ -n "$orca_error" ] || orca_error=$(trim "$(cat "$run_dir/orca.err")")
-  [ -n "$orca_error" ] || orca_error="orca $* exited with status $status"
+  [ -n "$orca_error" ] || orca_error="$* exited with status $status"
   return 1
+}
+
+# orca_json <args...>: orca_call for `orca <args> --json`.
+orca_json() {
+  orca_call orca "$@" --json
 }
 
 orca_reachable() {
@@ -361,7 +363,6 @@ project_names() {
 use_project() {
   project_id=$(jq -r .id <<<"$1")
   project_name=$(jq -r .name <<<"$1")
-  repo_id=$(jq -r '.repo.id // empty' <<<"$1")
   repo_path=$(jq -r '.repo.path // empty' <<<"$1")
   if [ -z "$repo_path" ] || [ ! -d "$repo_path" ]; then
     fail project_unavailable "the project $project_name has no checkout on this machine"
@@ -824,6 +825,99 @@ build_commands() {
 }
 
 # ---------------------------------------------------------------------------------------------
+# Worktree, setup and launch
+
+worktree_path='' terminal_handle=''
+
+# create_worktree: ask Orca for the worktree. There's no --agent: Orca's own agent launch can't
+# pass `claude --name`, and it would name the worktree itself. The path and branch come from
+# Orca's reply, because Orca adds a numeric suffix when a branch name is taken.
+create_worktree() {
+  mkdir -p "${prompt_file%/*}" 2>/dev/null && [ -w "${prompt_file%/*}" ] ||
+    fail prompt_file_failed "couldn't make $(tildify "${prompt_file%/*}") for the prompt file"
+  build_commands '<worktree path>'
+  orca_asked_to_create=1
+  orca_call "${worktree_cmd[@]}" || fail worktree_create_failed "orca worktree create failed: $orca_error"
+  worktree_path=$(jq -r '.result.worktree.path // empty' <<<"$orca_out")
+  [ -n "$worktree_path" ] ||
+    fail worktree_create_failed "orca worktree create succeeded, but its reply has no worktree path"
+  created_worktree_json=$(jq -c '.result.worktree | {id, path}' <<<"$orca_out")
+  branch=$(jq -r --arg branch "$branch" '.result.worktree.branch // $branch | sub("^refs/heads/"; "")' \
+    <<<"$orca_out")
+}
+
+# write_prompt_file: the session's first prompt, which is "/<skill> <prompt>" with a mode. The
+# file stays, so a session can be restarted later with the same prompt.
+write_prompt_file() {
+  printf '%s\n' "${skill:+/$skill }$prompt" >"$prompt_file" ||
+    fail prompt_file_failed "couldn't write $(tildify "$prompt_file")"
+}
+
+# include_paths: the .worktreeinclude entries Orca copies into a new worktree, one per line. Orca
+# takes literal paths only, skipping globs and negations, and copies those that exist in the
+# main checkout and are gitignored there.
+include_paths() {
+  local file=$repo_path/.worktreeinclude line
+  [ -f "$file" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=$(trim "$line")
+    line=${line//\\//}
+    line=${line#./}
+    while [ "${line%/}" != "$line" ]; do line=${line%/}; done
+    case $line in
+      '' | '#'* | '!'* | *'*'* | *'?'*) continue ;;
+      /* | .git | .git/* | ../* | */../* | */.. | .. | *//*) continue ;;
+    esac
+    [ -e "$repo_path/$line" ] || [ -L "$repo_path/$line" ] || continue
+    git -C "$repo_path" check-ignore -q -- "$line" 2>/dev/null || continue
+    printf '%s\n' "$line"
+  done <"$file"
+}
+
+# wait_for_setup: Orca copies the .worktreeinclude files after `worktree create` returns, and a
+# Claude session started before then misses them (an .mcp.json, say). So wait until each one is
+# in the new worktree, checking once a second.
+wait_for_setup() {
+  local paths path missing waited=0 limit=${ORCATREE_SETUP_TIMEOUT:-60}
+  case $limit in '' | *[!0-9]*) limit=60 ;; esac
+  paths=$(include_paths)
+  [ -n "$paths" ] || return 0
+  while :; do
+    missing=''
+    while IFS= read -r path; do
+      [ -e "$worktree_path/$path" ] || [ -L "$worktree_path/$path" ] || missing="$missing, $path"
+    done <<<"$paths"
+    missing=${missing#, }
+    [ -n "$missing" ] || return 0
+    if [ "$waited" -ge "$limit" ]; then
+      fail setup_timeout "Orca still hadn't copied $missing from .worktreeinclude after ${limit}s. The worktree is at $worktree_path. To start Claude there yourself: cd $(shell_quote "$worktree_path") && $claude_cmd"
+    fi
+    [ "$waited" = 0 ] && warn "waiting for Orca to copy $missing into the new worktree"
+    sleep 1
+    waited=$((waited + 1))
+  done
+}
+
+# launch: start Claude in a new Orca terminal in the worktree. Orca's first plain shell terminal is
+# left as it is.
+launch() {
+  orca_call "${terminal_cmd[@]}" ||
+    fail launch_failed "orca terminal create failed: $orca_error. The worktree is at $worktree_path. To start Claude there yourself: cd $(shell_quote "$worktree_path") && $claude_cmd"
+  terminal_handle=$(jq -r '.result.terminal.handle // empty' <<<"$orca_out")
+}
+
+print_result() {
+  if [ "$opt_json" = 1 ]; then
+    result_json "$created_worktree_json" "$terminal_handle"
+    return
+  fi
+  row worktree "$worktree_path"
+  row branch "$branch"
+  row session "$session"
+  row terminal "${terminal_handle:-unknown}"
+}
+
+# ---------------------------------------------------------------------------------------------
 # Help
 
 # help_modes: list the modes available where you are, as part of --help. This never starts Orca,
@@ -976,7 +1070,13 @@ main() {
     print_dry_run
     exit 0
   fi
-  fail not_implemented "creating worktrees isn't implemented yet"
+
+  create_worktree
+  build_commands "$worktree_path"
+  write_prompt_file
+  wait_for_setup
+  launch
+  print_result
 }
 
 main "$@"
