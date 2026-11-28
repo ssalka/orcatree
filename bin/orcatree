@@ -20,6 +20,12 @@ mode_flags=() # --<name> flags that aren't built in. Each one has to name a mode
 prompt=''
 prompt_given=0 # 1 when the prompt came from arguments, which always win over stdin
 
+run_dir=''
+orca_out='' orca_error=''
+projects_json=''
+project_id='' project_name='' repo_id='' repo_path=''
+current_worktree_id='' current_worktree_json='' folder_project=''
+
 # Set right before `orca worktree create` runs. From then on a failure exits 1 instead of 2.
 orca_asked_to_create=0
 created_worktree_json=''
@@ -186,6 +192,145 @@ check_dependencies() {
   done
 }
 
+# make_run_dir: a temp dir for this run, removed when the script exits.
+make_run_dir() {
+  local tmp=${TMPDIR:-/tmp}
+  run_dir=$(mktemp -d "${tmp%/}/orcatree.XXXXXX") || fail temp_dir "couldn't make a temp dir in $tmp"
+  trap 'rm -rf "$run_dir"' EXIT
+}
+
+# orca_json <args...>: run `orca <args> --json`. On success the JSON is in orca_out. On failure
+# it returns 1 with Orca's error message in orca_error.
+orca_json() {
+  local status
+  orca_out=$(orca "$@" --json 2>"$run_dir/orca.err")
+  status=$?
+  if [ "$status" = 0 ] && [ "$(jq -r '.ok == true' <<<"$orca_out" 2>/dev/null)" = true ]; then
+    orca_error=''
+    return 0
+  fi
+  orca_error=$(jq -r '.error.message // empty' <<<"$orca_out" 2>/dev/null)
+  [ -n "$orca_error" ] || orca_error=$(trim "$(cat "$run_dir/orca.err")")
+  [ -n "$orca_error" ] || orca_error="orca $* exited with status $status"
+  return 1
+}
+
+orca_reachable() {
+  orca_json status && [ "$(jq -r '.result.runtime.reachable == true' <<<"$orca_out")" = true ]
+}
+
+# ensure_orca: start Orca when its runtime isn't reachable. `orca open` waits until it is.
+ensure_orca() {
+  orca_reachable && return 0
+  warn "Orca isn't running, so starting it"
+  orca open >&2
+  orca_reachable || fail orca_unreachable "Orca's runtime isn't reachable, even after orca open"
+}
+
+# load_projects: list Orca's projects, each with the repo that is its main checkout on this
+# machine (null when there isn't one), as a JSON array in projects_json.
+load_projects() {
+  local projects
+  orca_json project list || fail orca_failed "orca project list failed: $orca_error"
+  projects=$orca_out
+  orca_json repo list || fail orca_failed "orca repo list failed: $orca_error"
+  projects_json=$(jq -c --argjson repos "$orca_out" '
+    ($repos.result.repos | map({key: .id, value: {id, path}}) | from_entries) as $by_id
+    | [.result.projects[] | {id, name: .displayName,
+        repo: ([.sourceRepoIds[]? | $by_id[.] // empty] | .[0])}]' <<<"$projects") ||
+    fail orca_failed "couldn't read the project list from Orca"
+}
+
+project_names() {
+  jq -r '[.[].name] | join(", ")' <<<"$projects_json"
+}
+
+# use_project <project JSON>: make it the project for this run.
+use_project() {
+  project_id=$(jq -r .id <<<"$1")
+  project_name=$(jq -r .name <<<"$1")
+  repo_id=$(jq -r '.repo.id // empty' <<<"$1")
+  repo_path=$(jq -r '.repo.path // empty' <<<"$1")
+  if [ -z "$repo_path" ] || [ ! -d "$repo_path" ]; then
+    fail project_unavailable "the project $project_name has no checkout on this machine"
+  fi
+}
+
+# match_project <query> <where the query came from>: match a display name (or id) exactly, then
+# by unique prefix, ignoring case.
+match_project() {
+  local query=$1 source=$2 result
+  result=$(jq -c --arg q "$query" '
+    ($q | ascii_downcase) as $lq
+    | [.[] | select(.id == $q or (.name | ascii_downcase) == $lq)] as $exact
+    | [.[] | select(.name | ascii_downcase | startswith($lq))] as $prefix
+    | if ($exact | length) == 1 then {match: $exact[0]}
+      elif ($exact | length) > 1 then {ambiguous: [$exact[].name]}
+      elif ($prefix | length) == 1 then {match: $prefix[0]}
+      elif ($prefix | length) > 1 then {ambiguous: [$prefix[].name]}
+      else {} end' <<<"$projects_json")
+  if [ "$(jq -r 'has("match")' <<<"$result")" = true ]; then
+    use_project "$(jq -c .match <<<"$result")"
+  elif [ "$(jq -r 'has("ambiguous")' <<<"$result")" = true ]; then
+    fail project_ambiguous "$source \"$query\" matches more than one project: $(jq -r '.ambiguous | join(", ")' <<<"$result")"
+  else
+    fail project_not_found "$source \"$query\" doesn't match any Orca project. Projects: $(project_names)"
+  fi
+}
+
+# find_current_worktree: when the folder you're in belongs to an Orca worktree, main checkouts
+# included, put its JSON in current_worktree_json and its id in current_worktree_id.
+find_current_worktree() {
+  [ -n "$current_worktree_id" ] && return 0
+  orca_json worktree current || return 1
+  current_worktree_json=$(jq -c '.result.worktree // empty' <<<"$orca_out")
+  current_worktree_id=$(jq -r '.result.worktree.id // empty' <<<"$orca_out")
+  [ -n "$current_worktree_id" ]
+}
+
+# project_from_folder: put the project whose worktree or main checkout you're in in
+# folder_project. A main checkout counts when $PWD is its repo path or inside it.
+project_from_folder() {
+  local here
+  folder_project=''
+  if find_current_worktree; then
+    folder_project=$(jq -c --argjson wt "$current_worktree_json" '
+      first(.[] | select(.id == $wt.projectId or (.repo != null and .repo.id == $wt.repoId)))
+      // empty' <<<"$projects_json")
+    [ -n "$folder_project" ] && return 0
+  fi
+  here=$(pwd -P)
+  folder_project=$(jq -c --arg here "$here" '
+    [.[] | select(.repo != null) | select(.repo.path as $p | $here == $p or ($here | startswith($p + "/")))]
+    | max_by(.repo.path | length) // empty' <<<"$projects_json")
+  [ -n "$folder_project" ]
+}
+
+# resolve_project: --project, then the folder you're in, then $ORCATREE_DEFAULT_PROJECT.
+resolve_project() {
+  load_projects
+  if [ -n "$opt_project" ]; then
+    match_project "$opt_project" --project
+  elif project_from_folder; then
+    use_project "$folder_project"
+  elif [ -n "${ORCATREE_DEFAULT_PROJECT:-}" ]; then
+    match_project "$ORCATREE_DEFAULT_PROJECT" ORCATREE_DEFAULT_PROJECT
+  else
+    fail no_project "you aren't in an Orca project's folder, so pass --project <name> or set ORCATREE_DEFAULT_PROJECT. Projects: $(project_names)"
+  fi
+}
+
+# ---------------------------------------------------------------------------------------------
+# Results
+
+print_dry_run() {
+  if [ "$opt_json" = 1 ]; then
+    jq -n --arg project "$project_name" '{project: $project, dryRun: true}'
+  else
+    printf 'project  %s (%s)\n' "$project_name" "$repo_path"
+  fi
+}
+
 # ---------------------------------------------------------------------------------------------
 
 main() {
@@ -208,6 +353,14 @@ main() {
 
   read_prompt
   check_dependencies
+  make_run_dir
+  ensure_orca
+  resolve_project
+
+  if [ "$opt_dry_run" = 1 ]; then
+    print_dry_run
+    exit 0
+  fi
   fail not_implemented "creating worktrees isn't implemented yet"
 }
 

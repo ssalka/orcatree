@@ -92,7 +92,7 @@ case $command in
   'worktree current')
     here=$(pwd -P)
     worktree=$(fixture worktree-list.json | jq -c --arg here "$here" '
-      [.worktrees[] | select(.path == $here or ($here | startswith(.path + "/")))]
+      [.worktrees[] | select(.path as $p | $here == $p or ($here | startswith($p + "/")))]
       | max_by(.path | length) // empty')
     [ -n "$worktree" ] || error selector_not_found "No Orca workspace contains the current directory: $here"
     printf '{"id":"local","ok":true,"result":{"worktree":%s}}\n' "$worktree"

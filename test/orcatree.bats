@@ -157,3 +157,114 @@ without() {
   [ "$status" -eq 2 ]
   [ "$output" = '{"error":{"code":"missing_dependency","message":"jq isn'"'"'t on PATH"}}' ]
 }
+
+# ---------------------------------------------------------------------------------------------
+# Orca and the project
+
+# project_of <args>: run a dry run and print the project it picked.
+project_of() {
+  orcatree --dry-run --json "$@" 'Fix it' | jq -r .project
+}
+
+@test "--project matches a display name exactly" {
+  run project_of --project aviato-web
+  [ "$output" = aviato-web ]
+}
+
+@test "--project ignores case and also takes a project id" {
+  run project_of --project Pied-Piper
+  [ "$output" = pied-piper ]
+  run project_of --project github:pied-piper/pied-piper
+  [ "$output" = pied-piper ]
+}
+
+@test "--project matches a unique prefix" {
+  run project_of --project pied
+  [ "$output" = pied-piper ]
+  run project_of --project aviato-i
+  [ "$output" = aviato-ios-app ]
+}
+
+@test "an ambiguous --project prefix lists the matches" {
+  run --separate-stderr orcatree --dry-run --json --project aviato 'Fix it'
+  [ "$status" -eq 2 ]
+  jq -e '.error.code == "project_ambiguous"' <<<"$output"
+  jq -e '.error.message | test("aviato-ios-app, aviato-web")' <<<"$output"
+}
+
+@test "an unknown --project lists the valid names" {
+  run orcatree --dry-run --project nope 'Fix it'
+  [ "$status" -eq 2 ]
+  [[ $output == *'"nope" doesn'"'"'t match any Orca project'* ]]
+  [[ $output == *'pied-piper, aviato-ios-app, aviato-web, remote-only'* ]]
+}
+
+@test "a project without a checkout on this machine is an error" {
+  run orcatree --dry-run --project remote-only 'Fix it'
+  [ "$status" -eq 2 ]
+  [[ $output == *'remote-only has no checkout on this machine'* ]]
+}
+
+@test "the main checkout you're in picks the project" {
+  run project_of
+  [ "$output" = pied-piper ]
+}
+
+@test "a folder inside an Orca worktree picks its project" {
+  mkdir -p "$ROOT/workspaces/feature-x/packages/api"
+  cd "$ROOT/workspaces/feature-x/packages/api"
+  run project_of
+  [ "$output" = pied-piper ]
+}
+
+@test "a main checkout that Orca's worktree list misses is matched by its repo path" {
+  mkdir -p "$ROOT/repos/aviato-web/src"
+  cd "$ROOT/repos/aviato-web/src"
+  run project_of
+  [ "$output" = aviato-web ]
+  grep -qx '\["worktree","current","--json"\]' "$FAKE_LOG_DIR/orca.log"
+}
+
+@test "ORCATREE_DEFAULT_PROJECT applies outside every registered repo" {
+  cd "$ROOT/elsewhere"
+  ORCATREE_DEFAULT_PROJECT=aviato-i run project_of
+  [ "$output" = aviato-ios-app ]
+}
+
+@test "ORCATREE_DEFAULT_PROJECT doesn't override the folder you're in" {
+  ORCATREE_DEFAULT_PROJECT=aviato-web run project_of
+  [ "$output" = pied-piper ]
+}
+
+@test "--project overrides the folder you're in" {
+  run project_of --project aviato-web
+  [ "$output" = aviato-web ]
+}
+
+@test "outside every repo, with no default, the run stops and lists the projects" {
+  cd "$ROOT/elsewhere"
+  run orcatree --dry-run 'Fix it'
+  [ "$status" -eq 2 ]
+  [[ $output == *"you aren't in an Orca project's folder"* ]]
+  [[ $output == *'pied-piper, aviato-ios-app, aviato-web, remote-only'* ]]
+}
+
+@test "Orca is started when its runtime isn't reachable" {
+  FAKE_ORCA_DOWN=1 run --separate-stderr orcatree --dry-run --json 'Fix it'
+  [ "$status" -eq 0 ]
+  [[ $stderr == *"Orca isn't running, so starting it"* ]]
+  grep -qx '\["open"\]' "$FAKE_LOG_DIR/orca.log"
+  jq -e '.project == "pied-piper"' <<<"$output"
+}
+
+@test "Orca isn't started when it's already reachable" {
+  run orcatree --dry-run 'Fix it'
+  [ "$status" -eq 0 ]
+  run ! grep -q '"open"' "$FAKE_LOG_DIR/orca.log"
+}
+
+@test "the run stops when Orca still isn't reachable after orca open" {
+  FAKE_ORCA_DOWN=1 FAKE_ORCA_OPEN_FAILS=1 run --separate-stderr orcatree --dry-run --json 'Fix it'
+  [ "$status" -eq 2 ]
+  jq -e '.error.code == "orca_unreachable"' <<<"$output"
+}

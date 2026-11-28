@@ -5,9 +5,15 @@
     "worktree": {
       "id": "@ID@",
       "repoId": "@REPO@",
+      "projectId": "github:pied-piper/pied-piper",
       "path": "@PATH@",
       "branch": "refs/heads/@BRANCH@",
-      "isMainWorktree": false
-    }
+      "displayName": "@BRANCH@",
+      "isMainWorktree": false,
+      "parentWorktreeId": null
+    },
+    "lineage": null,
+    "workspaceLineage": null,
+    "warnings": []
   }
 }

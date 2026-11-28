@@ -2,6 +2,13 @@
   "id": "terminal-create",
   "ok": true,
   "result": {
-    "terminal": { "handle": "term_fake-1" }
+    "terminal": {
+      "processId": 23456,
+      "handle": "term_fake-1",
+      "title": "fake",
+      "executionHostId": "local",
+      "hostPlatform": "darwin",
+      "surface": "visible"
+    }
   }
 }
