@@ -1161,3 +1161,30 @@ includes() {
   FAKE_ORCA_FAIL='terminal create' run orcatree 'Fix it'
   [ "$status" -eq 1 ]
 }
+
+# ---------------------------------------------------------------------------------------------
+# JSON edge cases
+
+@test "control characters in an error message don't break the JSON" {
+  # An orca whose `project list` fails with colored output on stderr.
+  mkdir -p "$ROOT/noisy"
+  cat >"$ROOT/noisy/orca" <<SCRIPT
+#!/usr/bin/env bash
+if [ "\$1 \$2" = 'project list' ]; then
+  printf '\033[31mboom\033[0m\a\n' >&2
+  exit 3
+fi
+exec "$BATS_TEST_DIRNAME/fakes/orca" "\$@"
+SCRIPT
+  chmod +x "$ROOT/noisy/orca"
+  PATH=$ROOT/noisy:$PATH run --separate-stderr orcatree --json 'Fix it'
+  [ "$status" -eq 2 ]
+  jq -e '.error == {code: "orca_failed", message: "orca project list failed: [31mboom[0m"}' <<<"$output"
+}
+
+@test "--help --json reports a missing dependency as JSON" {
+  without yq
+  run --separate-stderr orcatree --help --json
+  [ "$status" -eq 2 ]
+  jq -e '.error.code == "missing_dependency"' <<<"$output"
+}

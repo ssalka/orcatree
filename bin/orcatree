@@ -111,6 +111,8 @@ json_string() {
   s=${s//$'\n'/\\n}
   s=${s//$'\r'/\\r}
   s=${s//$'\t'/\\t}
+  # Drop any other control character, such as the escape codes of colored output.
+  case $s in *[$'\001'-$'\037']*) s=$(printf '%s' "$s" | tr -d '\001-\037') ;; esac
   printf '"%s"' "$s"
 }
 
@@ -926,12 +928,14 @@ help_modes() {
   local problem user_modes repo_modes='{}' heading found
   for problem in jq orca; do
     command -v "$problem" >/dev/null 2>&1 || {
+      [ "$opt_json" = 1 ] && fail missing_dependency "$problem isn't on PATH"
       printf '\nModes: install %s to list them.\n' "$problem"
       return
     }
   done
   problem=$(yq_problem)
   if [ -n "$problem" ]; then
+    [ "$opt_json" = 1 ] && fail missing_dependency "$problem"
     printf '\nModes: %s\n' "$problem"
     return
   fi
