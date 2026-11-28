@@ -1,0 +1,24 @@
+# Example ~/.config/orcatree/config.yaml, with the author's modes. Copy the ones you want.
+# Each mode's skill has to be installed, or orcatree refuses the mode, so the command that
+# installs it is next to each one.
+#
+# A repo can define more in a committed .orcatree.yaml, which uses the same schema. When both
+# files define a mode, the repo's wins.
+
+modes:
+  # `orcatree --grill "…"` starts the session with "/grill-me …" and names it grill-<issue or slug>.
+  # grill-me is from mattpocock/skills, and it hands over to that repo's grilling skill:
+  #   npx skills add mattpocock/skills --skill grill-me --skill grilling -g -a claude-code
+  grill:
+    skill: grill-me
+
+  # `orcatree --proto "…"` starts it with "/prototype …" and names it proto-<issue or slug>.
+  #   npx skills add emilkowalski/skills --skill prototype -g -a claude-code
+  proto:
+    skill: prototype
+
+  # impeccable is from pbakaus/impeccable: npx impeccable install
+  impeccable:
+    skill: impeccable
+    # The session name prefix defaults to the mode name. Set one to use something shorter:
+    # prefix: design

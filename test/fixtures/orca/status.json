@@ -1,0 +1,10 @@
+{
+  "id": "local-status",
+  "ok": true,
+  "result": {
+    "target": { "kind": "local" },
+    "app": { "running": true, "pid": 12345, "desktopWindowStatus": "available" },
+    "runtime": { "state": "ready", "reachable": true, "connectionState": "connected" },
+    "graph": { "state": "ready" }
+  }
+}

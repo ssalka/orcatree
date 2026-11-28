@@ -1,0 +1,32 @@
+{
+  "id": "project-list",
+  "ok": true,
+  "result": {
+    "projects": [
+      {
+        "id": "github:pied-piper/pied-piper",
+        "displayName": "pied-piper",
+        "kind": "git",
+        "sourceRepoIds": ["r-pied-piper"]
+      },
+      {
+        "id": "repo:r-aviato-ios",
+        "displayName": "aviato-ios-app",
+        "kind": "git",
+        "sourceRepoIds": ["r-aviato-ios"]
+      },
+      {
+        "id": "repo:r-aviato-web",
+        "displayName": "aviato-web",
+        "kind": "git",
+        "sourceRepoIds": ["r-aviato-web"]
+      },
+      {
+        "id": "github:example/remote-only",
+        "displayName": "remote-only",
+        "kind": "git",
+        "sourceRepoIds": ["r-remote-only"]
+      }
+    ]
+  }
+}

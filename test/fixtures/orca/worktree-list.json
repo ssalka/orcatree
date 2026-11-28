@@ -1,0 +1,28 @@
+{
+  "worktrees": [
+    {
+      "id": "r-pied-piper::@ROOT@/repos/pied-piper",
+      "repoId": "r-pied-piper",
+      "projectId": "github:pied-piper/pied-piper",
+      "path": "@ROOT@/repos/pied-piper",
+      "branch": "refs/heads/main",
+      "isMainWorktree": true
+    },
+    {
+      "id": "r-pied-piper::@ROOT@/workspaces/feature-x",
+      "repoId": "r-pied-piper",
+      "projectId": "github:pied-piper/pied-piper",
+      "path": "@ROOT@/workspaces/feature-x",
+      "branch": "refs/heads/feature-x",
+      "isMainWorktree": false
+    },
+    {
+      "id": "r-aviato-ios::@ROOT@/repos/aviato-ios-app",
+      "repoId": "r-aviato-ios",
+      "projectId": "repo:r-aviato-ios",
+      "path": "@ROOT@/repos/aviato-ios-app",
+      "branch": "refs/heads/main",
+      "isMainWorktree": true
+    }
+  ]
+}

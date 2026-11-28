@@ -1,0 +1,13 @@
+{
+  "id": "worktree-create",
+  "ok": true,
+  "result": {
+    "worktree": {
+      "id": "@ID@",
+      "repoId": "@REPO@",
+      "path": "@PATH@",
+      "branch": "refs/heads/@BRANCH@",
+      "isMainWorktree": false
+    }
+  }
+}

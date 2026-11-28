@@ -1,0 +1,214 @@
+#!/usr/bin/env bash
+#
+# orcatree: turn one prompt into a new Orca worktree with a named Claude Code session already
+# working on it. https://github.com/ssalka/orcatree (MIT)
+#
+# This is written for the bash 3.2 that macOS ships, so it avoids associative arrays, ${var,,},
+# mapfile and the other bash 4 features. Under `set -u`, bash 3.2 calls "${a[@]}" unbound when
+# the array is empty, so arrays that can be empty are expanded as ${a[@]+"${a[@]}"}.
+
+# The options parsed here are used by the steps still to be built.
+# shellcheck disable=SC2034,SC2329
+
+set -u -o pipefail
+
+readonly ORCATREE_VERSION=0.1.0
+
+opt_project='' opt_skill='' opt_issue='' opt_branch='' opt_base='' opt_model='' opt_effort=''
+opt_bg=0 opt_child=0 opt_dry_run=0 opt_json=0 opt_help=0 opt_version=0
+mode_flags=() # --<name> flags that aren't built in. Each one has to name a mode.
+prompt=''
+prompt_given=0 # 1 when the prompt came from arguments, which always win over stdin
+
+# Set right before `orca worktree create` runs. From then on a failure exits 1 instead of 2.
+orca_asked_to_create=0
+created_worktree_json=''
+
+# ---------------------------------------------------------------------------------------------
+# Output
+
+usage() {
+  cat <<'EOF'
+Usage:
+  orcatree [options] "<prompt>"
+  <command> | orcatree [options]
+
+Turns one prompt into a new Orca worktree with a named Claude Code session working on it.
+
+Options:
+  --project <name>   Orca project, matched exactly or by unique prefix
+  --<mode>           a mode from your config or the repo's .orcatree.yaml (e.g. --grill)
+  --skill <name>     start with /<name> without defining a mode
+  --issue <key>      use this issue key instead of the one found in the prompt
+  --branch <name>    use this branch name and skip haiku
+  --base <ref>       base ref for the worktree (Orca's repo default otherwise)
+  --model <id>       model for the Claude session
+  --effort <level>   effort for the Claude session
+  --bg               don't switch Orca to the new worktree
+  --child            nest the worktree under the one you're in (top level otherwise)
+  --dry-run          work out the project, mode, branch and session name, create nothing
+  --json             print the result (or the error) as JSON
+  -h, --help         usage, plus the modes available in the project you're in
+  --version          print the version
+EOF
+}
+
+warn() {
+  printf 'orcatree: %s\n' "$*" >&2
+}
+
+# json_string <text>: print <text> as a JSON string. This doesn't use jq, so errors can still be
+# reported as JSON when jq is the dependency that's missing.
+json_string() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\r'/\\r}
+  s=${s//$'\t'/\\t}
+  printf '"%s"' "$s"
+}
+
+# fail <code> <message>: report an error and exit. When Orca hasn't been asked to create anything
+# yet the exit status is 2, otherwise 1, and the JSON error then includes the worktree if there
+# is one. Never call this inside $(...): it would only exit the subshell.
+fail() {
+  local code=$1 message=$2 status=2
+  [ "$orca_asked_to_create" = 1 ] && status=1
+  if [ "$opt_json" = 1 ]; then
+    printf '{"error":{"code":%s,"message":%s}' "$(json_string "$code")" "$(json_string "$message")"
+    [ -n "$created_worktree_json" ] && printf ',"worktree":%s' "$created_worktree_json"
+    printf '}\n'
+  else
+    printf 'orcatree: %s\n' "$message" >&2
+    [ "$code" = usage ] && printf 'Run orcatree --help for usage.\n' >&2
+  fi
+  exit "$status"
+}
+
+# ---------------------------------------------------------------------------------------------
+# Helpers
+
+# trim <text>: print <text> without leading or trailing whitespace.
+trim() {
+  local s=$1
+  s=${s#"${s%%[![:space:]]*}"}
+  s=${s%"${s##*[![:space:]]}"}
+  printf '%s' "$s"
+}
+
+# is_name <text>: succeed when <text> is lowercase words of [a-z0-9] joined by single hyphens.
+# Mode names, session prefixes and session names all have this shape.
+is_name() {
+  local re='^[a-z0-9]+(-[a-z0-9]+)*$'
+  [[ $1 =~ $re ]]
+}
+
+# ---------------------------------------------------------------------------------------------
+# Arguments
+
+parse_args() {
+  local arg flag value inline words=()
+  while [ $# -gt 0 ]; do
+    arg=$1
+    shift
+    case $arg in
+      --)
+        words+=("$@")
+        break
+        ;;
+      --*=*) flag=${arg%%=*} value=${arg#*=} inline=1 ;;
+      *) flag=$arg value='' inline=0 ;;
+    esac
+    case $flag in
+      --project | --skill | --issue | --branch | --base | --model | --effort)
+        if [ "$inline" = 0 ]; then
+          [ $# -gt 0 ] || fail usage "$flag needs a value"
+          value=$1
+          shift
+        fi
+        [ -n "$value" ] || fail usage "$flag needs a value"
+        case $flag in
+          --project) opt_project=$value ;;
+          --skill) opt_skill=$value ;;
+          --issue) opt_issue=$value ;;
+          --branch) opt_branch=$value ;;
+          --base) opt_base=$value ;;
+          --model) opt_model=$value ;;
+          --effort) opt_effort=$value ;;
+        esac
+        ;;
+      -h | --help | --bg | --child | --dry-run | --json | --version)
+        [ "$inline" = 0 ] || fail usage "$flag doesn't take a value"
+        case $flag in
+          -h | --help) opt_help=1 ;;
+          --bg) opt_bg=1 ;;
+          --child) opt_child=1 ;;
+          --dry-run) opt_dry_run=1 ;;
+          --json) opt_json=1 ;;
+          --version) opt_version=1 ;;
+        esac
+        ;;
+      --*)
+        # Anything else shaped like a mode name is taken to be one. Whether that mode exists is
+        # only known once the project's config is loaded.
+        is_name "${flag#--}" || fail usage "unknown option $flag"
+        [ "$inline" = 0 ] || fail usage "$flag doesn't take a value"
+        mode_flags+=("${flag#--}")
+        ;;
+      -?*) fail usage "unknown option $arg" ;;
+      *) words+=("$arg") ;;
+    esac
+  done
+  if [ ${#words[@]} -gt 0 ]; then
+    prompt_given=1
+    prompt="${words[*]}"
+  fi
+}
+
+# read_prompt: take the prompt from stdin when no argument gave one and stdin isn't a terminal,
+# so `pbpaste | orcatree --grill` works.
+read_prompt() {
+  if [ "$prompt_given" = 0 ] && [ ! -t 0 ]; then
+    prompt=$(cat) || fail usage "couldn't read the prompt from stdin"
+  fi
+  prompt=$(trim "$prompt")
+  [ -n "$prompt" ] || fail usage 'no prompt: pass one as an argument or pipe it in'
+}
+
+# ---------------------------------------------------------------------------------------------
+# Run steps
+
+check_dependencies() {
+  local cmd
+  for cmd in orca claude jq git; do
+    command -v "$cmd" >/dev/null 2>&1 || fail missing_dependency "$cmd isn't on PATH"
+  done
+}
+
+# ---------------------------------------------------------------------------------------------
+
+main() {
+  local arg
+  # Find --json before parsing, so that a parse error is reported as JSON too.
+  for arg in "$@"; do
+    [ "$arg" = -- ] && break
+    [ "$arg" = --json ] && opt_json=1
+  done
+
+  parse_args "$@"
+  if [ "$opt_version" = 1 ]; then
+    printf 'orcatree %s\n' "$ORCATREE_VERSION"
+    exit 0
+  fi
+  if [ "$opt_help" = 1 ]; then
+    usage
+    exit 0
+  fi
+
+  read_prompt
+  check_dependencies
+  fail not_implemented "creating worktrees isn't implemented yet"
+}
+
+main "$@"

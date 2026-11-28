@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+#
+# Fake orca for the bats tests. It answers from test/fixtures/orca, where @ROOT@ stands for
+# $FAKE_ROOT, and appends every call to $FAKE_LOG_DIR/orca.log as a JSON array of its arguments.
+#
+# Optional knobs:
+#   FAKE_ORCA_DOWN=1          status says the runtime is unreachable until `orca open` runs
+#   FAKE_ORCA_OPEN_FAILS=1    `orca open` doesn't make the runtime reachable
+#   FAKE_ORCA_FAIL=<command>  make that command fail, e.g. "worktree create"
+#   FAKE_ORCA_BRANCH_SUFFIX   appended to a new branch, as Orca does when the name is taken
+#   FAKE_ORCA_COPY            when to copy .worktreeinclude files: now (default), later or never
+#   FAKE_ORCA_RUN_COMMAND=1   run terminal create's --command with bash in the worktree
+
+set -u
+: "${FAKE_ROOT:?}" "${FAKE_LOG_DIR:?}" "${FAKE_FIXTURES:?}" "${FAKE_STATE:?}"
+
+json_string() {
+  local s=$1
+  s=${s//\\/\\\\}
+  s=${s//\"/\\\"}
+  s=${s//$'\n'/\\n}
+  s=${s//$'\t'/\\t}
+  printf '"%s"' "$s"
+}
+
+json_array() {
+  local out='[' sep='' arg
+  for arg in "$@"; do
+    out="$out$sep$(json_string "$arg")"
+    sep=,
+  done
+  printf '%s]\n' "$out"
+}
+
+json_array "$@" >>"$FAKE_LOG_DIR/orca.log"
+
+fixture() {
+  sed "s|@ROOT@|$FAKE_ROOT|g" "$FAKE_FIXTURES/orca/$1"
+}
+
+error() {
+  printf '{"id":"local","ok":false,"error":{"code":%s,"message":%s}}\n' \
+    "$(json_string "$1")" "$(json_string "$2")"
+  exit 1
+}
+
+# flag <name> <args...>: print the value given for --<name>.
+flag() {
+  local name=$1
+  shift
+  while [ $# -gt 0 ]; do
+    if [ "$1" = "--$name" ] && [ $# -gt 1 ]; then
+      printf '%s' "$2"
+      return 0
+    fi
+    shift
+  done
+  return 1
+}
+
+# copy_includes <main checkout> <worktree>: copy the literal .worktreeinclude entries, like Orca.
+copy_includes() {
+  local main=$1 worktree=$2 line
+  [ -f "$main/.worktreeinclude" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case $line in '' | '#'* | *'*'* | *'?'* | '!'*) continue ;; esac
+    [ -e "$main/$line" ] || continue
+    mkdir -p "$(dirname "$worktree/$line")"
+    cp -R "$main/$line" "$worktree/$line"
+  done <"$main/.worktreeinclude"
+}
+
+command="${1:-} ${2:-}"
+if [ -n "${FAKE_ORCA_FAIL:-}" ] && [ "$command" = "$FAKE_ORCA_FAIL" ]; then
+  error fake_failure "fake orca was told to fail $command"
+fi
+
+case $command in
+  'status --json')
+    if [ "${FAKE_ORCA_DOWN:-0}" = 1 ] && [ ! -e "$FAKE_STATE/opened" ]; then
+      fixture status-down.json
+    else
+      fixture status.json
+    fi
+    ;;
+  open\ *)
+    [ "${FAKE_ORCA_OPEN_FAILS:-0}" = 1 ] || touch "$FAKE_STATE/opened"
+    echo 'Orca is running.'
+    ;;
+  'project list') fixture project-list.json ;;
+  'repo list') fixture repo-list.json ;;
+  'worktree current')
+    here=$(pwd -P)
+    worktree=$(fixture worktree-list.json | jq -c --arg here "$here" '
+      [.worktrees[] | select(.path == $here or ($here | startswith(.path + "/")))]
+      | max_by(.path | length) // empty')
+    [ -n "$worktree" ] || error selector_not_found "No Orca workspace contains the current directory: $here"
+    printf '{"id":"local","ok":true,"result":{"worktree":%s}}\n' "$worktree"
+    ;;
+  'worktree create')
+    shift 2
+    name=$(flag name "$@") || error invalid_argument 'Missing required --name'
+    project=$(flag project "$@") || error invalid_argument 'Missing --project'
+    branch=$(flag branch "$@") || branch=$name
+    branch=$branch${FAKE_ORCA_BRANCH_SUFFIX:-}
+    repo=$(jq -r --arg project "$project" \
+      --slurpfile repos <(fixture repo-list.json) '
+        .result.projects[] | select(.id == $project or .displayName == $project)
+        | .sourceRepoIds[0] as $id | $repos[0].result.repos[] | select(.id == $id)
+        | "\(.id)\t\(.path)"' <(fixture project-list.json))
+    [ -n "$repo" ] || error project_not_found "Project not found: $project"
+    repo_id=${repo%%$'\t'*}
+    main=${repo#*$'\t'}
+    path=$FAKE_ROOT/workspaces/$name
+    mkdir -p "$path"
+    case ${FAKE_ORCA_COPY:-now} in
+      now) copy_includes "$main" "$path" ;;
+      later) (sleep 1 && copy_includes "$main" "$path") </dev/null >/dev/null 2>&1 & ;;
+    esac
+    sed -e "s|@ID@|$repo_id::$path|g" -e "s|@REPO@|$repo_id|g" -e "s|@PATH@|$path|g" \
+      -e "s|@BRANCH@|$branch|g" "$FAKE_FIXTURES/orca/worktree-create.json"
+    ;;
+  'terminal create')
+    shift 2
+    worktree=$(flag worktree "$@") || error invalid_argument 'Missing --worktree'
+    if [ "${FAKE_ORCA_RUN_COMMAND:-0}" = 1 ]; then
+      run=$(flag command "$@")
+      (cd "${worktree#path:}" && bash -c "$run") >/dev/null 2>&1
+    fi
+    fixture terminal-create.json
+    ;;
+  *) error unknown_command "fake orca doesn't know: $*" ;;
+esac

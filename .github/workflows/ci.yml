@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck --version
+      - run: shellcheck bin/orcatree install.sh test/fakes/orca test/fakes/claude test/orcatree.bats
+
+  test:
+    name: bats (bash 5, Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install bats and mikefarah's yq
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bats
+          sudo wget -q -O /usr/local/bin/yq \
+            https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - run: bats --version && yq --version && jq --version
+      - run: bats test
+
+  test-bash-3:
+    # ShellCheck can't catch bash 4 features, so the script also runs under the bash 3.2 that
+    # macOS ships. `#!/usr/bin/env bash` would find Homebrew's bash 5 on this runner, so the tests
+    # call /bin/bash directly.
+    name: bats (/bin/bash 3.2, macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install bats-core yq
+      - run: /bin/bash --version && bats --version && yq --version && jq --version
+      - run: bats test
+        env:
+          ORCATREE_TEST_BASH: /bin/bash

@@ -1,0 +1,11 @@
+{
+  "id": "repo-list",
+  "ok": true,
+  "result": {
+    "repos": [
+      { "id": "r-pied-piper", "path": "@ROOT@/repos/pied-piper", "displayName": "pied-piper", "kind": "git" },
+      { "id": "r-aviato-ios", "path": "@ROOT@/repos/aviato-ios-app", "displayName": "aviato-ios-app", "kind": "git" },
+      { "id": "r-aviato-web", "path": "@ROOT@/repos/aviato-web", "displayName": "aviato-web", "kind": "git" }
+    ]
+  }
+}
