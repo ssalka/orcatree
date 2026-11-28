@@ -3,6 +3,8 @@
 `orcatree` takes one prompt and turns it into a new [Orca](https://github.com/stablyai/orca)
 worktree with a named Claude Code session already working on it. From there you carry on in Orca.
 
+https://github.com/user-attachments/assets/e1e8f962-d1bd-44ab-9a53-69c20014dbba
+
 ```sh
 orcatree --grill "Rework the Weissman score panel on the upload page (ENG-812)"
 # → worktree + branch eng-812-weissman-score-panel in the project you're in
