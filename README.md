@@ -95,7 +95,8 @@ Everything that can be checked is checked before anything is created. So when a 
 those checks, it leaves nothing behind.
 
 1. **Dependencies and Orca.** When `orca status` says the runtime isn't reachable, `orca open`
-   starts Orca and waits for it.
+   starts Orca and waits for it. If the `orca` command itself fails to run, the run stops and
+   shows orca's error instead, since starting Orca wouldn't fix it.
 2. **Project.** `--project` comes first. After that it's the folder you're in: an Orca worktree,
    or a project's main checkout. When you're outside every registered repo,
    `ORCATREE_DEFAULT_PROJECT` applies. Otherwise the run stops and lists the projects.

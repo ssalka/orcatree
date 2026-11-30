@@ -322,6 +322,8 @@ orca_call() {
   fi
   orca_error=$(jq -r '.error.message // empty' <<<"$orca_out" 2>/dev/null)
   [ -n "$orca_error" ] || orca_error=$(trim "$(cat "$run_dir/orca.err")")
+  # Orca's launcher prints its own errors to stdout, such as when it can't find Orca.app.
+  [ -n "$orca_error" ] || jq empty <<<"$orca_out" 2>/dev/null || orca_error=$(trim "$orca_out")
   [ -n "$orca_error" ] || orca_error="$* exited with status $status"
   return 1
 }
@@ -335,9 +337,13 @@ orca_reachable() {
   orca_json status && [ "$(jq -r '.result.runtime.reachable == true' <<<"$orca_out")" = true ]
 }
 
-# ensure_orca: start Orca when its runtime isn't reachable. `orca open` waits until it is.
+# ensure_orca: start Orca when its runtime isn't reachable. `orca open` waits until it is. When
+# `orca status` doesn't answer with JSON at all, the orca CLI itself can't run, and starting Orca
+# wouldn't fix that, so the run stops with orca's error.
 ensure_orca() {
   orca_reachable && return 0
+  jq -e 'type == "object"' <<<"$orca_out" >/dev/null 2>&1 ||
+    fail orca_failed "orca status failed: $orca_error"
   warn "Orca isn't running, so starting it"
   orca open >&2
   orca_reachable || fail orca_unreachable "Orca's runtime isn't reachable, even after orca open"

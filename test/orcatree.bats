@@ -269,6 +269,16 @@ project_of() {
   jq -e '.error.code == "orca_unreachable"' <<<"$output"
 }
 
+@test "the run stops with orca's own error when the orca CLI can't run" {
+  FAKE_ORCA_BROKEN=1 run --separate-stderr orcatree --dry-run --json 'Fix it'
+  [ "$status" -eq 2 ]
+  jq -e '.error.code == "orca_failed"' <<<"$output"
+  jq -e '.error.message | startswith("orca status failed: Unable to determine Orca.app path")' \
+    <<<"$output"
+  [[ $stderr != *"starting it"* ]]
+  run ! grep -q '"open"' "$FAKE_LOG_DIR/orca.log"
+}
+
 # ---------------------------------------------------------------------------------------------
 # Config and modes
 
