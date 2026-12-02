@@ -7,6 +7,8 @@
 #   FAKE_ORCA_DOWN=1          status says the runtime is unreachable until `orca open` runs
 #   FAKE_ORCA_OPEN_FAILS=1    `orca open` doesn't make the runtime reachable
 #   FAKE_ORCA_FAIL=<command>  make that command fail, e.g. "worktree create"
+#   FAKE_ORCA_BROKEN=1        every command fails with a plain-text error on stdout, like Orca's
+#                             launcher when it can't find Orca.app
 #   FAKE_ORCA_BRANCH_SUFFIX   appended to a new branch, as Orca does when the name is taken
 #   FAKE_ORCA_COPY            when to copy .worktreeinclude files: now (default), later or never
 #   FAKE_ORCA_RUN_COMMAND=1   run terminal create's --command with bash in the worktree
@@ -69,6 +71,11 @@ copy_includes() {
     cp -R "$main/$line" "$worktree/$line"
   done <"$main/.worktreeinclude"
 }
+
+if [ "${FAKE_ORCA_BROKEN:-0}" = 1 ]; then
+  echo "Unable to determine Orca.app path from symlink: $0"
+  exit 1
+fi
 
 command="${1:-} ${2:-}"
 if [ -n "${FAKE_ORCA_FAIL:-}" ] && [ "$command" = "$FAKE_ORCA_FAIL" ]; then
