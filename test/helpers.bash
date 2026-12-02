@@ -3,11 +3,12 @@
 #
 # shellcheck shell=bash
 
-# shellcheck disable=SC2034 # the bats files read ORCATREE_BIN and the rest
+# shellcheck disable=SC2034 # the bats files read ORCATREE_BIN, BRIDGE_BIN and the rest
 setup() {
   ROOT=$(cd "$BATS_TEST_TMPDIR" && pwd -P)
   FIXTURES=$BATS_TEST_DIRNAME/fixtures
   ORCATREE_BIN=$BATS_TEST_DIRNAME/../bin/orcatree
+  BRIDGE_BIN=$BATS_TEST_DIRNAME/../libexec/orcatree-bridge
   export FAKE_ROOT=$ROOT FAKE_FIXTURES=$FIXTURES FAKE_LOG_DIR=$ROOT/log FAKE_STATE=$ROOT/state
   export HOME=$ROOT/home
   export XDG_CONFIG_HOME=$HOME/.config XDG_STATE_HOME=$HOME/.local/state

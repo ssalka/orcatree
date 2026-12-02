@@ -229,13 +229,16 @@ and agent status.
 
 ## Development
 
-`lib/orcatree.sh` is the library: everything a run does, as functions. `bin/orcatree` is the
-command line, a thin front end that sources the library, reads the arguments and prints.
+`lib/orcatree.sh` is the library: everything a run does, as functions. Two thin front ends source
+it. `bin/orcatree` is the command line, which reads the arguments and prints.
+`libexec/orcatree-bridge` takes the same arguments, but it reports as line-delimited JSON, with an
+event for each step of a run. It's there for a program to run, and its header lists the commands
+and events.
 
 ```sh
 bats test                                  # the tests, with your default bash
 ORCATREE_TEST_BASH=/bin/bash bats test     # under macOS's bash 3.2
-shellcheck -x bin/orcatree install.sh test/fakes/* test/helpers.bash test/*.bats
+shellcheck -x bin/orcatree libexec/orcatree-bridge install.sh test/fakes/* test/helpers.bash test/*.bats
 ```
 
 The tests put fake `orca` and `claude` commands (`test/fakes`) first on PATH. Those answer from

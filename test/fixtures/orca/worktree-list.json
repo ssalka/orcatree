@@ -14,7 +14,17 @@
       "projectId": "github:pied-piper/pied-piper",
       "path": "@ROOT@/workspaces/feature-x",
       "branch": "refs/heads/feature-x",
+      "displayName": "Feature X",
       "isMainWorktree": false
+    },
+    {
+      "id": "r-pied-piper::@ROOT@/workspaces/feature-old",
+      "repoId": "r-pied-piper",
+      "projectId": "github:pied-piper/pied-piper",
+      "path": "@ROOT@/workspaces/feature-old",
+      "branch": "refs/heads/feature-old",
+      "isMainWorktree": false,
+      "isArchived": true
     },
     {
       "id": "r-aviato-ios::@ROOT@/repos/aviato-ios-app",

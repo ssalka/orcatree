@@ -13,8 +13,8 @@ jobs:
       - run: shellcheck --version
       # -x follows the front ends into lib/orcatree.sh, which they source.
       - run: >-
-          shellcheck -x bin/orcatree install.sh test/fakes/orca test/fakes/claude
-          test/helpers.bash test/orcatree.bats
+          shellcheck -x bin/orcatree libexec/orcatree-bridge install.sh test/fakes/orca
+          test/fakes/claude test/helpers.bash test/orcatree.bats test/bridge.bats
 
   test:
     name: bats (bash 5, Linux)

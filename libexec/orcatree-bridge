@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+#
+# orcatree-bridge: orcatree for a program instead of a person. The macOS app runs it, and nothing
+# here is meant to be typed. Like bin/orcatree it's a front end to lib/orcatree.sh, but it reports
+# as line-delimited JSON on stdout: one object per line, each with an "event" member.
+#
+#   orcatree-bridge doctor                the version, each dependency, whether Orca is running
+#   orcatree-bridge open                  start Orca when it isn't running
+#   orcatree-bridge projects              Orca's projects, and the one a run would default to
+#   orcatree-bridge modes [options]       the modes available, as `orcatree --help --json` lists
+#   orcatree-bridge worktrees [options]   the project's worktrees, to pick a parent for --child
+#   orcatree-bridge issue [options]       the issue reference in the prompt. It needs no Orca
+#   orcatree-bridge plan [options]        a dry run
+#   orcatree-bridge run [options]         a run
+#
+# The options and the prompt are the command line's (see `orcatree --help`), and the prompt can
+# come on stdin in the same way. --json, --dry-run, --help and --version do nothing here. When
+# --project doesn't name the project, it comes from the folder the bridge runs in, and --child
+# nests the worktree under that folder's worktree. So the app starts the bridge in the folder it
+# means.
+#
+# Events:
+#
+#   {"event":"step","step":"names","state":{…}}   a step of a plan or run started. state is
+#                                                 what the run has worked out so far
+#   {"event":"warning","message":"…"}
+#   {"event":"error","error":{"code":"…","message":"…"},"worktree":{…},"exit":1,"step":"…",
+#    "command":"cd … && claude …"}
+#
+# The last line of a command that worked is an event named after what it returns: doctor, opened,
+# projects, modes, worktrees, issue, plan or result. When a command fails, the last line is the
+# error event. Its "exit" is the exit status, which is the command line's: 2 when nothing was
+# created, 1 after Orca was asked to create the worktree. When the worktree exists but Claude didn't
+# start in it, "command" is the command that starts Claude there by hand.
+#
+# A TERM or INT signal stops a plan or run between two steps, and that's reported as an error with
+# the code "stopped". A run whose reader has gone away isn't stopped. It finishes.
+
+# library_path: print where lib/orcatree.sh is, which is ../lib from this script, following links
+# to the real file first.
+library_path() {
+  local self=${BASH_SOURCE[0]} dir target
+  while :; do
+    case $self in
+      */*) dir=${self%/*} ;;
+      *) dir=. ;;
+    esac
+    [ -L "$self" ] || break
+    target=$(readlink "$self")
+    case $target in
+      /*) self=$target ;;
+      *) self=$dir/$target ;;
+    esac
+  done
+  printf '%s' "${dir:-/}/../lib/orcatree.sh"
+}
+
+# shellcheck source-path=SCRIPTDIR source=../lib/orcatree.sh
+. "$(library_path)" || {
+  printf '{"event":"error","error":{"code":"library_missing","message":"orcatree-bridge could not load lib/orcatree.sh"}}\n'
+  exit 2
+}
+
+# ---------------------------------------------------------------------------------------------
+# Reporting
+
+current_step=''
+
+# emit <JSON>: print one event. When the write fails, whoever was reading the events has gone
+# away, as the app does when it's quit. From then on the events go nowhere, and a run carries on
+# to the end, because dying here could leave a worktree with no Claude in it.
+emit() {
+  printf '%s\n' "$1" && return
+  exec >/dev/null
+  # The event that couldn't be written is still in bash's output buffer, and the next $(...)
+  # would inherit it and print it into its own output. Printing now empties the buffer.
+  printf '\n'
+}
+
+warn() {
+  emit "$(printf '{"event":"warning","message":%s}' "$(json_string "$*")")"
+}
+
+report_failure() {
+  local status=2 event
+  [ "$orca_asked_to_create" = 1 ] && status=1
+  event=$(printf '{"event":"error",%s,"exit":%s' "$(error_fields "$1" "$2")" "$status")
+  [ -n "$current_step" ] && event=$event,\"step\":$(json_string "$current_step")
+  # Once the worktree and the prompt file exist, Claude can still be started there by hand.
+  if [ -n "$worktree_path" ] && [ -f "$prompt_file" ]; then
+    event=$event,\"command\":$(json_string "cd $(shell_quote "$worktree_path") && $claude_cmd")
+  fi
+  emit "$event}"
+}
+
+# json_or_null <text>: print <text> as a JSON string, or null when it's empty.
+json_or_null() {
+  if [ -n "$1" ]; then json_string "$1"; else printf null; fi
+}
+
+# state_json: print what the plan or run has worked out so far. A value it hasn't reached is null.
+state_json() {
+  jq -cn --arg project "$project_name" --arg repo "$repo_path" --arg mode "$mode_name" \
+    --arg skill "$skill" --arg issue "$issue_key" --arg link_flag "$link_flag" \
+    --arg link_value "$link_value" --arg branch "$branch" --arg session "$session" \
+    --arg prompt_file "$prompt_file" --argjson worktree "${created_worktree_json:-null}" '
+    def nullable: if . == "" then null else . end;
+    {project: ($project | nullable), repo: ($repo | nullable), mode: ($mode | nullable),
+      skill: ($skill | nullable), issue: ($issue | nullable),
+      link: (if $link_flag == "" then null else {flag: $link_flag, value: $link_value} end),
+      branch: ($branch | nullable), session: ($session | nullable),
+      promptFile: ($prompt_file | nullable), worktree: $worktree}'
+}
+
+# step <name>: report that a step started, along with the state. The first step is the one that
+# finds out whether jq is there, so it goes without a state.
+step() {
+  current_step=$1
+  if [ "$1" = dependencies ]; then
+    emit '{"event":"step","step":"dependencies"}'
+  else
+    emit "$(printf '{"event":"step","step":%s,"state":%s}' "$(json_string "$1")" "$(state_json)")"
+  fi
+}
+
+# need <commands...>: fail when one of them isn't on PATH.
+need() {
+  local cmd
+  for cmd in "$@"; do
+    command -v "$cmd" >/dev/null 2>&1 || fail missing_dependency "$cmd isn't on PATH"
+  done
+}
+
+# need_orca: fail when Orca isn't running. Only a plan, a run or `open` starts it.
+need_orca() {
+  need orca jq
+  make_run_dir
+  orca_reachable || fail orca_unreachable "Orca isn't running"
+}
+
+# stop: a TERM or INT signal arrived. Bash handles it once the command that's running has
+# returned, so an orca call is never cut off halfway.
+stop() {
+  if [ "$orca_asked_to_create" = 0 ]; then
+    fail stopped 'stopped before anything was created'
+  elif [ -z "$worktree_path" ]; then
+    fail stopped 'stopped while Orca was creating the worktree, so look for it in Orca'
+  elif [ -f "$prompt_file" ]; then
+    fail stopped "stopped before Claude started. The worktree is at $worktree_path. To start Claude there yourself: cd $(shell_quote "$worktree_path") && $claude_cmd"
+  else
+    fail stopped "stopped before Claude started. The worktree is at $worktree_path"
+  fi
+}
+
+# ---------------------------------------------------------------------------------------------
+# Commands
+
+# doctor: report what's installed without failing on any of it, and without jq, because jq is one
+# of the things that can be missing.
+cmd_doctor() {
+  local cmd path problem sep='' orca_state=unknown
+  printf '{"event":"doctor","version":%s,"dependencies":[' "$(json_string "$ORCATREE_VERSION")"
+  for cmd in $REQUIRED_COMMANDS yq; do
+    path=$(command -v "$cmd" 2>/dev/null) || path=''
+    problem=''
+    [ -n "$path" ] || problem="$cmd isn't on PATH"
+    [ "$cmd" = yq ] && problem=$(yq_problem)
+    printf '%s{"name":%s,"path":%s,"problem":%s}' "$sep" "$(json_string "$cmd")" \
+      "$(json_or_null "$path")" "$(json_or_null "$problem")"
+    sep=,
+  done
+  if command -v orca >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    make_run_dir
+    if orca_reachable; then orca_state=running; else orca_state=stopped; fi
+  fi
+  config_paths
+  printf '],"orca":"%s","userConfig":%s,"promptDir":%s,"defaultProject":%s}\n' "$orca_state" \
+    "$(json_string "$user_config")" "$(json_string "$(prompt_dir)")" \
+    "$(json_or_null "${ORCATREE_DEFAULT_PROJECT:-}")"
+}
+
+cmd_open() {
+  need orca jq
+  make_run_dir
+  ensure_orca
+  printf '{"event":"opened"}\n'
+}
+
+# projects: every project, with the path of its checkout on this machine, or null when it has
+# none. "default" is the id of the project a run here would use without --project.
+cmd_projects() {
+  local default=''
+  need_orca
+  load_projects
+  find_project && default=$project_id
+  jq -c --arg default "$default" '{event: "projects",
+    projects: [.[] | {id, name, path: (.repo.path // null)}],
+    default: (if $default == "" then null else $default end)}' <<<"$projects_json"
+}
+
+cmd_modes() {
+  parse_args "$@"
+  need jq orca
+  check_yq
+  find_modes
+  modes_listing | jq -c --arg id "$project_id" --arg user "$user_config" \
+    --arg repo "$repo_config" '
+    def nullable: if . == "" then null else . end;
+    {event: "modes"} + . + {projectId: ($id | nullable), userConfig: $user,
+      repoConfig: ($repo | nullable)}'
+}
+
+cmd_worktrees() {
+  parse_args "$@"
+  need_orca
+  resolve_project
+  load_worktrees
+  jq -c '{event: "worktrees", worktrees: .}' <<<"$worktrees_json"
+}
+
+# issue: find the issue reference the way a run does, so the app can show it while you type. An
+# empty prompt has none.
+cmd_issue() {
+  local link=null
+  parse_args "$@"
+  if [ "$prompt_given" = 0 ] && [ ! -t 0 ]; then
+    prompt=$(cat)
+  fi
+  find_issue
+  if [ -n "$link_flag" ]; then
+    link=$(printf '{"flag":%s,"value":%s}' "$(json_string "$link_flag")" "$(json_string "$link_value")")
+  fi
+  printf '{"event":"issue","issue":%s,"link":%s}\n' "$(json_or_null "$issue_key")" "$link"
+}
+
+cmd_plan() {
+  trap stop TERM INT
+  parse_args "$@"
+  read_prompt
+  plan_run
+  trap '' TERM INT
+  plan_json | jq -c --argjson state "$(state_json)" \
+    '{event: "plan"} + . + {repo: $state.repo, link: $state.link}'
+}
+
+cmd_run() {
+  trap stop TERM INT
+  # A reader that has gone away is found out by the write that fails, in emit, and not by the
+  # PIPE signal. Bash can't trap a signal that was already ignored when it started, which is how
+  # some programs start their children, so a trap wouldn't always run.
+  trap '' PIPE
+  parse_args "$@"
+  read_prompt
+  plan_run
+  create_run
+  trap '' TERM INT
+  result_json "$created_worktree_json" "$terminal_handle" | jq -c --argjson state "$(state_json)" \
+    '{event: "result"} + . + {repo: $state.repo, link: $state.link}'
+}
+
+# ---------------------------------------------------------------------------------------------
+
+main() {
+  local command=${1:-}
+  [ $# -gt 0 ] && shift
+  case $command in
+    doctor) cmd_doctor ;;
+    open) cmd_open ;;
+    projects) cmd_projects ;;
+    modes) cmd_modes "$@" ;;
+    worktrees) cmd_worktrees "$@" ;;
+    issue) cmd_issue "$@" ;;
+    plan) cmd_plan "$@" ;;
+    run) cmd_run "$@" ;;
+    *) fail usage "orcatree-bridge has no command \"$command\"" ;;
+  esac
+}
+
+main "$@"

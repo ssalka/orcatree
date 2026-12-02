@@ -97,6 +97,14 @@ case $command in
     [ -n "$worktree" ] || error selector_not_found "No Orca workspace contains the current directory: $here"
     printf '{"id":"local","ok":true,"result":{"worktree":%s}}\n' "$worktree"
     ;;
+  'worktree list')
+    shift 2
+    repo=$(flag repo "$@") || repo=''
+    fixture worktree-list.json | jq -c --arg repo "${repo#id:}" '
+      [.worktrees[] | select($repo == "" or .repoId == $repo)] as $rows
+      | {id: "local", ok: true,
+          result: {worktrees: $rows, totalCount: ($rows | length), truncated: false}}'
+    ;;
   'worktree create')
     shift 2
     name=$(flag name "$@") || error invalid_argument 'Missing required --name'
