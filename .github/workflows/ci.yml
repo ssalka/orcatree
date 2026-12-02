@@ -11,7 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck --version
-      - run: shellcheck bin/orcatree install.sh test/fakes/orca test/fakes/claude test/orcatree.bats
+      # -x follows the front ends into lib/orcatree.sh, which they source.
+      - run: >-
+          shellcheck -x bin/orcatree install.sh test/fakes/orca test/fakes/claude
+          test/helpers.bash test/orcatree.bats
 
   test:
     name: bats (bash 5, Linux)

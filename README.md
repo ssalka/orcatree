@@ -229,10 +229,13 @@ and agent status.
 
 ## Development
 
+`lib/orcatree.sh` is the library: everything a run does, as functions. `bin/orcatree` is the
+command line, a thin front end that sources the library, reads the arguments and prints.
+
 ```sh
 bats test                                  # the tests, with your default bash
 ORCATREE_TEST_BASH=/bin/bash bats test     # under macOS's bash 3.2
-shellcheck bin/orcatree install.sh test/fakes/* test/orcatree.bats
+shellcheck -x bin/orcatree install.sh test/fakes/* test/helpers.bash test/*.bats
 ```
 
 The tests put fake `orca` and `claude` commands (`test/fakes`) first on PATH. Those answer from
