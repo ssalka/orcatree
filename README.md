@@ -51,7 +51,7 @@ orcatree [options] "<prompt>"
   --issue <key>      use this issue key instead of the one found in the prompt
   --branch <name>    use this branch name and skip haiku
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
-  --model <id>       model for the Claude session
+  --model <name>     Claude's model: fable, opus or sonnet (default opus)
   --effort <level>   effort for the Claude session
   --bg               don't switch Orca to the new worktree
   --child            nest the worktree under the one you're in (top level otherwise)
@@ -123,10 +123,11 @@ those checks, it leaves nothing behind.
    that exist in the main checkout and are gitignored there, skipping globs and negations. When
    the files still aren't there after 60s, the run stops and prints the command to start Claude
    by hand.
-8. **Launch.** Claude starts in a new Orca terminal in the worktree:
+8. **Launch.** Claude starts in a new Orca terminal in the worktree. It runs on opus unless you
+   pass `--model fable` or `--model sonnet`:
 
    ```sh
-   claude --name grill-eng-812 -- "$(cat ~/.local/state/orcatree/prompts/grill-eng-812.md)"
+   claude --name grill-eng-812 --model opus -- "$(cat ~/.local/state/orcatree/prompts/grill-eng-812.md)"
    ```
 
    The prompt file is `/<skill> <prompt>` with a mode. Because Claude reads the prompt from that
@@ -200,6 +201,7 @@ modes:
   "project": "pied-piper",
   "mode": "grill",
   "skill": "grill-me",
+  "model": "opus",
   "issue": "ENG-812",
   "branch": "eng-812-weissman-score-panel",
   "session": "grill-eng-812",
