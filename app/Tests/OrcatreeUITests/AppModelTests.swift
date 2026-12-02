@@ -1,0 +1,277 @@
+import OrcatreeKit
+@testable import OrcatreeUI
+import TestSupport
+import XCTest
+
+/// The window's state, driven the way the views drive it, against the fake orca and claude.
+@MainActor
+final class AppModelTests: XCTestCase {
+    private var world: FakeWorld!
+    private var defaults: UserDefaults!
+    private var suite = ""
+
+    override func setUp() async throws {
+        world = try FakeWorld()
+        try world.installModes()
+        suite = "orcatree.tests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() async throws {
+        defaults.removePersistentDomain(forName: suite)
+        world = nil
+    }
+
+    private func startedModel() async -> AppModel {
+        let model = AppModel(bridge: world.bridge, defaults: defaults)
+        await model.start()
+        return model
+    }
+
+    /// Waits for something that happens a moment after an edit, such as finding the issue.
+    private func wait(for what: String, until condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(condition(), "timed out waiting for \(what)")
+    }
+
+    func testStartingLoadsTheToolsTheProjectsAndYourModes() async {
+        let model = await startedModel()
+        XCTAssertEqual(model.doctor?.orca, .running)
+        XCTAssertEqual(model.projects.count, 4)
+        XCTAssertNil(model.request.project)
+        XCTAssertEqual(model.modes.map(\.name), ["grill", "proto"])
+        XCTAssertEqual(model.blocker, "pick a project")
+        XCTAssertFalse(model.isLoading)
+    }
+
+    func testTheDefaultProjectIsPickedAndTheLastOneUsedWinsOverIt() async {
+        world.environment["ORCATREE_DEFAULT_PROJECT"] = "aviato-web"
+        var model = await startedModel()
+        XCTAssertEqual(model.selectedProject?.name, "aviato-web")
+
+        model.request.project = "github:pied-piper/pied-piper"
+        model = await startedModel()
+        XCTAssertEqual(model.selectedProject?.name, "pied-piper")
+    }
+
+    func testPickingAProjectLoadsItsWorktrees() async {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        await wait(for: "the worktrees") { model.worktrees.count == 2 }
+        XCTAssertEqual(model.worktrees.map(\.name), ["pied-piper", "Feature X"])
+        XCTAssertEqual(model.modeList?.project, "pied-piper")
+    }
+
+    func testTheIssueIsFoundWhileThePromptIsTyped() async {
+        let model = await startedModel()
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        await wait(for: "the issue") { model.detected?.issue == "ENG-812" }
+        XCTAssertEqual(model.readout.issue, "ENG-812")
+
+        model.request.issue = "not a key"
+        await wait(for: "the problem") { model.issueProblem != nil }
+        XCTAssertNil(model.detected)
+
+        model.request.issue = ""
+        model.request.prompt = ""
+        XCTAssertNil(model.detected)
+        XCTAssertNil(model.issueProblem)
+    }
+
+    func testAModeAndASkillReplaceEachOther() async {
+        let model = await startedModel()
+        model.set(skill: "brainstorming")
+        model.select(mode: "grill")
+        XCTAssertEqual(model.request.skill, "")
+        XCTAssertEqual(model.readout.skill, "grill-me")
+        model.set(skill: "/brainstorming")
+        XCTAssertNil(model.request.mode)
+        XCTAssertEqual(model.readout.skill, "brainstorming")
+    }
+
+    func testADryRunPlansAndCreatesNothing() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        model.select(mode: "proto")
+        XCTAssertTrue(model.canStart)
+
+        model.dryRun()
+        XCTAssertTrue(model.isWorking)
+        await model.waitForRun()
+
+        guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(plan.session, "proto-eng-812")
+        XCTAssertEqual(model.readout.branch, "eng-812-weissman-score-panel")
+        XCTAssertEqual(Step.allCases.map(model.lamp), [.done, .done, .done, .done, .done, .off, .off, .off])
+        XCTAssertEqual(model.plannedCommands.count, 2)
+        XCTAssertEqual(model.status.text, "dry run. nothing was created")
+        XCTAssertEqual(try world.orcaCalls("worktree create"), [])
+
+        // The JSON page is what `orcatree --dry-run --json` prints, without what the bridge adds.
+        let json = try XCTUnwrap(model.jsonText)
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
+        XCTAssertEqual(
+            Set(object.keys),
+            ["project", "mode", "skill", "issue", "branch", "session", "worktree", "terminal", "promptFile", "dryRun", "commands"])
+        XCTAssertTrue(json.contains(#""session": "proto-eng-812""#))
+    }
+
+    func testARunCreatesTheWorktreeAndListsItsPromptFile() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        model.select(mode: "grill")
+        model.request.background = true
+
+        model.run()
+        await model.waitForRun()
+
+        guard case .done(let result) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(result.session, "grill-eng-812")
+        XCTAssertEqual(result.terminal, "term_fake-1")
+        XCTAssertEqual(Step.allCases.map(model.lamp), Array(repeating: .done, count: 8))
+        XCTAssertEqual(model.readout.worktree, world.root.appendingPathComponent("workspaces/eng-812-weissman-score-panel").path)
+
+        let create = try XCTUnwrap(world.orcaCalls("worktree create").first)
+        XCTAssertTrue(create.contains("--no-parent"))
+        XCTAssertFalse(create.contains("--activate"))
+        XCTAssertEqual(model.promptFiles.map(\.session), ["grill-eng-812"])
+        XCTAssertEqual(model.promptFiles.first?.text, "/grill-me Rework the score panel (ENG-812)")
+    }
+
+    func testAParentNestsTheWorktreeUnderIt() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        await wait(for: "the worktrees") { model.worktrees.count == 2 }
+        model.request.parent = model.worktrees[1]
+        model.request.prompt = "Fix it"
+
+        model.dryRun()
+        await model.waitForRun()
+
+        guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
+        let create = plan.commands[0]
+        let parent = try XCTUnwrap(create.firstIndex(of: "--parent-worktree"))
+        XCTAssertEqual(create[parent + 1], "id:\(model.worktrees[1].id)")
+        XCTAssertTrue(model.commandLine.hasPrefix("cd \(model.worktrees[1].path) && orcatree --project pied-piper --child"))
+    }
+
+    func testAFailedCheckPointsAtItsControl() async {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.request.base = "nonesuch"
+
+        model.run()
+        await model.waitForRun()
+
+        guard case .failed(let failure, .run) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(failure.code, "base_not_found")
+        XCTAssertEqual(model.problemField, .base)
+        XCTAssertEqual(Step.allCases.map(model.lamp), [.done, .done, .failed, .off, .off, .off, .off, .off])
+        // The bad base is found during the mode step, but the status names what it's about.
+        XCTAssertEqual(model.status.text, "stopped at base. nothing was created")
+    }
+
+    func testAFailureAfterTheWorktreeExistsKeepsItOnTheScreen() async {
+        world.environment["FAKE_ORCA_FAIL"] = "terminal create"
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+
+        model.run()
+        await model.waitForRun()
+
+        guard case .failed(let failure, _) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(failure.code, "launch_failed")
+        XCTAssertTrue(failure.afterCreate)
+        XCTAssertEqual(model.readout.worktree, world.root.appendingPathComponent("workspaces/weissman-score-panel").path)
+        XCTAssertEqual(model.status.text, "failed at launch. the worktree exists")
+        XCTAssertEqual(
+            failure.command?.hasPrefix("cd \(world.root.path)/workspaces/weissman-score-panel && claude --name lead-weissman-score-panel"),
+            true)
+    }
+
+    func testStoppingARunSaysNothingWasCreated() async {
+        world.environment["FAKE_CLAUDE_SLEEP"] = "20"
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+
+        model.run()
+        await wait(for: "haiku to be asked") { model.step == .names }
+        try? await Task.sleep(for: .milliseconds(300))
+        model.stop()
+        await model.waitForRun()
+
+        guard case .failed(let failure, _) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(failure.code, "stopped")
+        XCTAssertEqual(model.status.text, "stopped. nothing was created")
+    }
+
+    func testAnEditClearsThePlanItWasMadeFrom() async {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.dryRun()
+        await model.waitForRun()
+        XCTAssertNotEqual(model.phase, .idle)
+
+        model.request.prompt = "Fix it properly"
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertNil(model.jsonText)
+        XCTAssertEqual(Step.allCases.map(model.lamp), Array(repeating: .off, count: 8))
+    }
+
+    func testAnEarlierPromptComesBackWithItsMode() async {
+        let model = await startedModel()
+        let url = URL(fileURLWithPath: "/p/x.md")
+        model.use(PromptFile(session: "proto-x", url: url, modified: .now, text: "/prototype Try drag-to-reorder"))
+        XCTAssertEqual(model.request.mode, "proto")
+        XCTAssertEqual(model.request.prompt, "Try drag-to-reorder")
+
+        model.use(PromptFile(session: "x", url: url, modified: .now, text: "/brainstorming Cut onboarding"))
+        XCTAssertNil(model.request.mode)
+        XCTAssertEqual(model.request.skill, "brainstorming")
+
+        model.use(PromptFile(session: "lead-x", url: url, modified: .now, text: "Add a dark mode toggle"))
+        XCTAssertNil(model.request.mode)
+        XCTAssertEqual(model.request.skill, "")
+        XCTAssertEqual(model.request.prompt, "Add a dark mode toggle")
+    }
+
+    func testASettingReachesTheLibrary() async {
+        let model = await startedModel()
+        model.set(.defaultProject, to: "aviato-ios")
+        await wait(for: "the reload") { model.doctor?.defaultProject == "aviato-ios" }
+        await wait(for: "the default project") { model.selectedProject?.name == "aviato-ios-app" }
+
+        // The setting is kept for the next launch.
+        let next = AppModel(bridge: world.bridge, defaults: defaults)
+        XCTAssertEqual(next.setting(.defaultProject), "aviato-ios")
+    }
+
+    func testWithoutOrcaTheRunWaitsForIt() async {
+        world.environment["FAKE_ORCA_DOWN"] = "1"
+        let model = await startedModel()
+        XCTAssertEqual(model.doctor?.orca, .stopped)
+        XCTAssertEqual(model.blocker, "orca isn't running")
+        XCTAssertEqual(model.modes.map(\.name), ["grill", "proto"])
+
+        await model.startOrca()
+        XCTAssertEqual(model.doctor?.orca, .running)
+        XCTAssertEqual(model.projects.count, 4)
+    }
+
+    func testAMissingToolIsTheBlocker() async {
+        world.environment["PATH"] = world.environment["PATH"]!
+            .split(separator: ":").filter { !FileManager.default.fileExists(atPath: "\($0)/yq") }
+            .joined(separator: ":")
+        let model = await startedModel()
+        XCTAssertEqual(model.blocker?.hasPrefix("yq isn't on PATH"), true)
+        XCTAssertFalse(model.canStart)
+    }
+}

@@ -13,8 +13,9 @@ orcatree --grill "Rework the Weissman score panel on the upload page (ENG-812)"
 
 It finds the issue key in the prompt and links the worktree to it, asks haiku for a short branch
 name, and gives the session a name you can type when one session messages another. When a mode
-is set, the prompt starts with that mode's slash command. It's a bash script written for the bash
-3.2 that macOS ships, and it starts Claude only.
+is set, the prompt starts with that mode's slash command. It's written in bash for the bash 3.2
+that macOS ships, and it starts Claude only. There's a [macOS app](#the-app) too, which does the
+same from a window.
 
 `orcatree` is unofficial and not affiliated with Stably, the makers of Orca.
 
@@ -87,7 +88,62 @@ orcatree --skill brainstorming "Ways to cut the onboarding flow to one screen"
 orcatree --dry-run --grill "Rework the Weissman score panel (ENG-812)"
 ```
 
-`orcatree` never asks for input, so a GUI, an Orca plugin or another agent can call it.
+`orcatree` never asks for input, so an Orca plugin or another agent can call it.
+
+## The app
+
+`Orcatree.app` is the same tool in a window, for when you'd rather pick the options than type
+them.
+
+![The Orcatree window after a dry run](app/screenshot.png)
+
+```sh
+app/build.sh --open      # builds app/build/Orcatree.app, then opens it
+```
+
+You need Xcode or its command line tools to build it, and macOS 14 or later to run it. To keep
+the app, move `app/build/Orcatree.app` to `/Applications`. It carries its own copy of the library,
+so it keeps working when the clone moves. For the same reason, it has to be built again before it
+picks up a change to the library.
+
+**The left side is the request.** There's one control for each option of the command line, and
+its tooltip names the flag.
+
+| Control                            | On the command line                                         |
+| ---------------------------------- | ----------------------------------------------------------- |
+| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree` |
+| project                            | `--project`. The window opens on the project you used last, then on `ORCATREE_DEFAULT_PROJECT` |
+| parent                             | `--child`, nested under the worktree you pick               |
+| mode keys, skill                   | `--<mode>` and `--skill`. Picking one clears the other, because only one can start a run |
+| issue, branch, base, model, effort | The flags of the same names                                 |
+| background                         | `--bg`                                                      |
+
+**The right side is a screen with four pages.**
+
+- **plan** shows the project, mode, issue, branch and session name. Each of the four things a run
+  names has a colour, and the control that sets it carries the same colour. The issue is found
+  while you type. During a run, the names fill in as each step reports, and the eight lamps
+  at the bottom are the eight steps of [a run](#what-a-run-does).
+- **json** is what `--json` prints for the last dry run or run.
+- **cli** is the same request as an `orcatree` command. After a dry run it also lists the `orca`
+  calls a run would make.
+- **prompts** lists the prompt files that earlier runs left behind. Picking one puts its prompt
+  and its mode back in the editor, and each row can copy the command that restarts its session.
+
+`dry run` (⌘D) is `--dry-run`, and `run` (⌘↩) creates the worktree and starts Claude. While
+either is going, `stop` (⌘.) ends it between two steps, and the screen then says whether a
+worktree already exists. When a run fails, the screen shows the error, and the control the error
+is about gets a red outline. When it fails after the worktree was created, the screen also offers
+the command that starts Claude there by hand. Quitting the app doesn't stop a run that's going:
+it finishes on its own.
+
+Settings (⌘,) has the [environment variables](#environment), where each tool was found, and the
+modes of the selected project with the file each one comes from, which is what `--help` lists.
+
+An app opened from Finder doesn't get your shell's PATH. So when it starts, the app asks your
+login shell for its environment. That's how it finds `orca`, `claude`, `jq` and `yq`, and it's
+why a variable you export in your shell profile applies in the app as well. A value set in
+Settings wins over the shell's.
 
 ## What a run does
 
@@ -238,13 +294,25 @@ and events.
 ```sh
 bats test                                  # the tests, with your default bash
 ORCATREE_TEST_BASH=/bin/bash bats test     # under macOS's bash 3.2
-shellcheck -x bin/orcatree libexec/orcatree-bridge install.sh test/fakes/* test/helpers.bash test/*.bats
+shellcheck -x bin/orcatree libexec/orcatree-bridge install.sh app/build.sh test/fakes/* test/helpers.bash test/*.bats
 ```
 
 The tests put fake `orca` and `claude` commands (`test/fakes`) first on PATH. Those answer from
 `test/fixtures` and log every call. `HOME`, `XDG_*` and `CLAUDE_CONFIG_DIR` point into a temp dir,
 so the tests never touch the real Orca or Claude. CI runs ShellCheck, then the tests under bash 5
 on Linux and under `/bin/bash` 3.2 on macOS, because ShellCheck can't catch bash 4 features.
+
+The app is a Swift package in `app/`, and it decides nothing about a run itself. `OrcatreeKit`
+starts the bridge and decodes its events, and `OrcatreeUI` is the window's state and views.
+
+```sh
+swift test --package-path app                  # against the same fakes as the bats tests
+swift run --package-path app Snapshots out     # draws each state of the window into out/
+```
+
+`Snapshots` draws the window from made-up states, in both appearances, without showing it and
+without Orca. That's the quick way to see what a change to a view did, and it's where the
+screenshot above comes from.
 
 ## Contributing
 
