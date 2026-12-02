@@ -142,6 +142,10 @@ Without a key, the slug is the whole name. The slug has to be 2–5 lowercase wo
 hyphens and at most 40 characters. When haiku's reply isn't one, or the call fails or takes more
 than 30s, the run stops rather than repairing the reply. `--branch` skips haiku.
 
+The worktree already shows which project it's in, so haiku is told the project's name and asked to
+leave it out of the slug. When haiku includes the project name or the issue key anyway, it's
+removed from the slug. The one exception is when removing it would leave fewer than 2 words.
+
 Haiku runs in an empty temp dir with `--setting-sources ''`, `--strict-mcp-config`, no tools, no
 slash commands and no session persistence, so it's quick and doesn't touch your setup or session
 history. It doesn't use `--bare`, because `--bare` never reads OAuth or the keychain, and so it
