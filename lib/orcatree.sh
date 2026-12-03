@@ -27,7 +27,7 @@
 # The functions below count on these options, so the file sets them for whoever sources it.
 set -u -o pipefail
 
-readonly ORCATREE_VERSION=0.1.0
+readonly ORCATREE_VERSION=0.2.0
 
 # The commands a run needs on PATH, besides mikefarah's yq, which check_yq looks at separately.
 readonly REQUIRED_COMMANDS='orca claude jq git'
