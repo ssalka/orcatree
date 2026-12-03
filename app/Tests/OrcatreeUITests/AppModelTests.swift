@@ -80,6 +80,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.issueProblem)
     }
 
+    /// The calls the fake claude logged for `claude -p`, which is how haiku is asked.
+    private func haikuCalls() throws -> Int {
+        let log = try String(contentsOf: world.root.appendingPathComponent("log/claude.log"), encoding: .utf8)
+        return log.split(separator: "\n").filter { $0.hasPrefix(#"["-p""#) }.count
+    }
+
+    func testAnIssueCanStandInForThePrompt() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        XCTAssertEqual(model.blocker, "write a prompt or name an issue")
+        model.request.issue = "eng-812"
+        XCTAssertTrue(model.canStart)
+
+        model.run()
+        await model.waitForRun()
+        guard case .done(let result) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(result.branch, "eng-812")
+        XCTAssertEqual(result.session, "lead-eng-812")
+        XCTAssertEqual(model.promptFiles.first?.text, "You have been assigned issue ENG-812")
+        XCTAssertEqual(try haikuCalls(), 0)
+    }
+
     func testTheModeKeysTurnOnAndOffOneAtATime() async {
         let model = await startedModel()
         model.toggle(mode: "grill")

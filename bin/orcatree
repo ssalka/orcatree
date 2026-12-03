@@ -40,6 +40,7 @@ usage() {
 Usage:
   orcatree [options] "<prompt>"
   <command> | orcatree [options]
+  orcatree [options] --issue <key>
 
 Turns one prompt into a new Orca worktree with a named Claude Code session working on it.
 
@@ -47,7 +48,8 @@ Options:
   --project <name>   Orca project, matched exactly or by unique prefix
   --<mode>           a mode from your config or the repo's .orcatree.yaml (e.g. --grill)
   --skill <name>     start with /<name> without defining a mode
-  --issue <key>      use this issue key instead of the one found in the prompt
+  --issue <key>      use this issue key instead of the one found in the prompt. On its own,
+                     it stands in for the prompt
   --branch <name>    use this branch name and skip haiku
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
   --model <name>     Claude's model: fable, opus or sonnet (default opus)

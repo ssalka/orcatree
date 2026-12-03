@@ -45,11 +45,13 @@ Tested with Orca 1.4.272 and Claude Code 2.1.332 on macOS.
 ```
 orcatree [options] "<prompt>"
 <command> | orcatree [options]
+orcatree [options] --issue <key>
 
   --project <name>   Orca project, matched exactly or by unique prefix
   --<mode>           a mode from your config or the repo's .orcatree.yaml (e.g. --grill)
   --skill <name>     start with /<name> without defining a mode
-  --issue <key>      use this issue key instead of the one found in the prompt
+  --issue <key>      use this issue key instead of the one found in the prompt. On its own,
+                     it stands in for the prompt
   --branch <name>    use this branch name and skip haiku
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
   --model <name>     Claude's model: fable, opus or sonnet (default opus)
@@ -64,7 +66,8 @@ orcatree [options] "<prompt>"
 
 When there's no prompt argument and stdin isn't a terminal, the prompt is read from stdin, so
 `pbpaste | orcatree --grill` works. An argument always wins over stdin. Words after `--` are part
-of the prompt even when they look like options.
+of the prompt even when they look like options. When you pass `--issue` without a prompt, Claude
+is told "You have been assigned issue ENG-812", and the branch is named after the issue alone.
 
 With the modes from [`examples/config.yaml`](examples/config.yaml):
 
@@ -113,7 +116,7 @@ its tooltip names the flag.
 | ---------------------------------- | ----------------------------------------------------------- |
 | project                            | `--project`. The window opens on the project you used last, then on `ORCATREE_DEFAULT_PROJECT` |
 | mode keys                          | `--<mode>`, and `other` is `--skill`, for a skill you haven't made a mode for. A second click turns a key off, and with no key on, the prompt goes in as it is |
-| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree` |
+| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree`. It can stay empty when the issue field names an issue |
 | model, effort                      | The flags of the same names                                 |
 | parent                             | `--child`, nested under the worktree you pick               |
 | issue, branch, base                | The flags of the same names                                 |
@@ -203,7 +206,9 @@ Finally it prints the worktree path, branch, session name and terminal handle.
 **Branches** are the lowercased issue key plus a slug from haiku: `eng-812-weissman-score-panel`.
 Without a key, the slug is the whole name. The slug has to be 2–5 lowercase words joined by
 hyphens and at most 40 characters. When haiku's reply isn't one, or the call fails or takes more
-than 30s, the run stops rather than repairing the reply. `--branch` skips haiku.
+than 30s, the run stops rather than repairing the reply. `--branch` skips haiku. So does
+`--issue` without a prompt, because haiku would have nothing to go on, and the branch is then the
+lowercased key alone: `eng-812`.
 
 The worktree already shows which project it's in, so haiku is told the project's name and asked to
 leave it out of the slug. When haiku includes the project name or the issue key anyway, it's

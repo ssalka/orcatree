@@ -124,7 +124,10 @@ public final class AppModel {
         }
         guard let project = selectedProject else { return "pick a project" }
         if project.path == nil { return "\(project.name) has no checkout on this machine" }
-        if request.prompt.trimmed.isEmpty { return "write a prompt" }
+        // An issue on its own is enough: the run tells Claude it has been assigned the issue.
+        if request.prompt.trimmed.isEmpty && request.issue.trimmed.isEmpty {
+            return "write a prompt or name an issue"
+        }
         if let skill = request.skill, skill.trimmed.droppingSlash.isEmpty { return "type a skill for other" }
         // Claude only runs the slash command the prompt starts with. A mode's skill would go in
         // front, and the prompt's own command would never run.
@@ -235,9 +238,10 @@ public final class AppModel {
         case "naming_failed":
             return .branch
         case "usage":
+            // "no prompt" comes first, because its message suggests --issue.
             for (flag, field) in [
-                ("--branch", Field.branch), ("--issue", .issue), ("--child", .parent),
-                ("--skill", .mode), ("no prompt", .prompt),
+                ("no prompt", Field.prompt), ("--branch", .branch), ("--issue", .issue),
+                ("--child", .parent), ("--skill", .mode),
             ] where failure.message.contains(flag) {
                 return field
             }

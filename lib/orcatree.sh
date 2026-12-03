@@ -77,6 +77,7 @@ opt_bg=0 opt_child=0 opt_dry_run=0 opt_json=0 opt_help=0 opt_version=0
 mode_flags=() # --<name> flags that aren't built in. Each one has to name a mode.
 prompt=''
 prompt_given=0 # 1 when the prompt came from arguments, which always win over stdin
+prompt_assigned=0 # 1 when --issue came without a prompt, so the run wrote one
 
 run_dir=''
 naming_pid='' # haiku's pid while it's naming the branch, so that end_run can stop it
@@ -298,13 +299,14 @@ parse_args() {
 }
 
 # read_prompt: take the prompt from stdin when no argument gave one and stdin isn't a terminal,
-# so `pbpaste | orcatree --grill` works.
+# so `pbpaste | orcatree --grill` works. --issue can stand in for the prompt (see assign_prompt).
 read_prompt() {
   if [ "$prompt_given" = 0 ] && [ ! -t 0 ]; then
     prompt=$(cat) || fail usage "couldn't read the prompt from stdin"
   fi
   prompt=$(trim "$prompt")
-  [ -n "$prompt" ] || fail usage 'no prompt: pass one as an argument or pipe it in'
+  [ -n "$prompt" ] || [ -n "$opt_issue" ] ||
+    fail usage 'no prompt: pass one as an argument or pipe it in, or name an issue with --issue'
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -764,6 +766,15 @@ find_issue() {
   set +f
 }
 
+# assign_prompt: when --issue came without a prompt, tell Claude the issue is theirs. A Linear URL
+# goes in after the key, because it says which workspace the issue is in.
+assign_prompt() {
+  [ -z "$prompt" ] || return 0
+  prompt="You have been assigned issue $issue_key"
+  [ "$link_value" = "$issue_key" ] || prompt="$prompt ($link_value)"
+  prompt_assigned=1
+}
+
 # is_slug <text>: 2 to 5 words of [a-z0-9] joined by hyphens, at most 40 characters.
 is_slug() {
   local re='^[a-z0-9]+(-[a-z0-9]+){1,4}$'
@@ -833,13 +844,19 @@ ask_haiku() {
 
 # name_branch: work out the worktree name (and branch) as the lowercased issue key plus haiku's
 # slug: eng-812-weissman-score-panel. --branch skips haiku and names the worktree after the
-# branch's last part.
+# branch's last part. So does a prompt the run wrote for --issue, because haiku would learn
+# nothing from it, and the worktree is then named after the issue alone: eng-812.
 name_branch() {
   if [ -n "$opt_branch" ]; then
     branch=$opt_branch
     branch_slug=$(slugify "${opt_branch##*/}")
     [ -n "$branch_slug" ] || branch_slug=$(slugify "$opt_branch")
     [ -n "$branch_slug" ] || branch_slug=worktree
+    return
+  fi
+  if [ "$prompt_assigned" = 1 ]; then
+    branch_slug=$(lower "$issue_key")
+    branch=$branch_slug
     return
   fi
   ask_haiku
@@ -1073,6 +1090,7 @@ plan_run() {
   check_options
   step issue
   find_issue
+  assign_prompt
   step names
   name_branch
   name_session

@@ -799,6 +799,26 @@ JSON
   [ ! -s "$FAKE_LOG_DIR/claude.log" ]
 }
 
+@test "--issue without a prompt tells Claude the issue is theirs, and names the branch after it" {
+  both_configs
+  run --separate-stderr orcatree --json --proto --issue eng-812
+  [ "$status" -eq 0 ]
+  jq -e '.issue == "ENG-812" and .branch == "eng-812" and .session == "proto-eng-812"' <<<"$output"
+  [ "$(orca_calls 'worktree create' | jq -r '.[3]')" = eng-812 ]
+  [ "$(cat "$XDG_STATE_HOME/orcatree/prompts/proto-eng-812.md")" = \
+    '/prototype You have been assigned issue ENG-812' ]
+  # haiku would have nothing to name, so it isn't asked.
+  [ ! -s "$FAKE_LOG_DIR/claude.log" ]
+}
+
+@test "an --issue URL without a prompt goes in the prompt after the key" {
+  local url=https://linear.app/pied-piper/issue/ENG-9/thing
+  run orcatree --issue "$url"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$XDG_STATE_HOME/orcatree/prompts/lead-eng-9.md")" = \
+    "You have been assigned issue ENG-9 ($url)" ]
+}
+
 @test "an invalid --branch is a usage error" {
   run orcatree --dry-run --branch 'bad..name' 'Fix it'
   [ "$status" -eq 2 ]
