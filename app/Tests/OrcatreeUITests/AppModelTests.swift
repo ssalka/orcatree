@@ -115,7 +115,7 @@ final class AppModelTests: XCTestCase {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         XCTAssertEqual(
             Set(object.keys),
-            ["project", "mode", "skill", "issue", "branch", "session", "worktree", "terminal", "promptFile", "dryRun", "commands"])
+            ["project", "mode", "skill", "model", "issue", "branch", "session", "worktree", "terminal", "promptFile", "dryRun", "commands"])
         XCTAssertTrue(json.contains(#""session": "proto-eng-812""#))
     }
 

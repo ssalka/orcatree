@@ -52,7 +52,7 @@ orcatree [options] "<prompt>"
   --issue <key>      use this issue key instead of the one found in the prompt
   --branch <name>    use this branch name and skip haiku
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
-  --model <id>       model for the Claude session
+  --model <name>     Claude's model: fable, opus or sonnet (default opus)
   --effort <level>   effort for the Claude session
   --bg               don't switch Orca to the new worktree
   --child            nest the worktree under the one you're in (top level otherwise)
@@ -151,7 +151,8 @@ Everything that can be checked is checked before anything is created. So when a 
 those checks, it leaves nothing behind.
 
 1. **Dependencies and Orca.** When `orca status` says the runtime isn't reachable, `orca open`
-   starts Orca and waits for it.
+   starts Orca and waits for it. If the `orca` command itself fails to run, the run stops and
+   shows orca's error instead, since starting Orca wouldn't fix it.
 2. **Project.** `--project` comes first. After that it's the folder you're in: an Orca worktree,
    or a project's main checkout. When you're outside every registered repo,
    `ORCATREE_DEFAULT_PROJECT` applies. Otherwise the run stops and lists the projects.
@@ -178,10 +179,11 @@ those checks, it leaves nothing behind.
    that exist in the main checkout and are gitignored there, skipping globs and negations. When
    the files still aren't there after 60s, the run stops and prints the command to start Claude
    by hand.
-8. **Launch.** Claude starts in a new Orca terminal in the worktree:
+8. **Launch.** Claude starts in a new Orca terminal in the worktree. It runs on opus unless you
+   pass `--model fable` or `--model sonnet`:
 
    ```sh
-   claude --name grill-eng-812 -- "$(cat ~/.local/state/orcatree/prompts/grill-eng-812.md)"
+   claude --name grill-eng-812 --model opus -- "$(cat ~/.local/state/orcatree/prompts/grill-eng-812.md)"
    ```
 
    The prompt file is `/<skill> <prompt>` with a mode. Because Claude reads the prompt from that
@@ -197,6 +199,10 @@ Finally it prints the worktree path, branch, session name and terminal handle.
 Without a key, the slug is the whole name. The slug has to be 2–5 lowercase words joined by
 hyphens and at most 40 characters. When haiku's reply isn't one, or the call fails or takes more
 than 30s, the run stops rather than repairing the reply. `--branch` skips haiku.
+
+The worktree already shows which project it's in, so haiku is told the project's name and asked to
+leave it out of the slug. When haiku includes the project name or the issue key anyway, it's
+removed from the slug. The one exception is when removing it would leave fewer than 2 words.
 
 Haiku runs in an empty temp dir with `--setting-sources ''`, `--strict-mcp-config`, no tools, no
 slash commands and no session persistence, so it's quick and doesn't touch your setup or session
@@ -255,6 +261,7 @@ modes:
   "project": "pied-piper",
   "mode": "grill",
   "skill": "grill-me",
+  "model": "opus",
   "issue": "ENG-812",
   "branch": "eng-812-weissman-score-panel",
   "session": "grill-eng-812",

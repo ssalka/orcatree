@@ -50,7 +50,7 @@ Options:
   --issue <key>      use this issue key instead of the one found in the prompt
   --branch <name>    use this branch name and skip haiku
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
-  --model <id>       model for the Claude session
+  --model <name>     Claude's model: fable, opus or sonnet (default opus)
   --effort <level>   effort for the Claude session
   --bg               don't switch Orca to the new worktree
   --child            nest the worktree under the one you're in (top level otherwise)
@@ -102,6 +102,7 @@ print_dry_run() {
   else
     row mode none
   fi
+  row model "$opt_model"
   row issue "${issue_key:-none}"
   [ -n "$link_flag" ] && row link "$link_flag $link_value"
   row branch "$branch"
