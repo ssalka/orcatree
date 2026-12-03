@@ -52,9 +52,10 @@ private struct PlanPage: View {
                 ReadoutRow(
                     label: "issue", channel: .issue, value: readout.issue ?? (readout.link == nil ? nil : "linked"),
                     detail: linkDetail(readout), empty: "none", working: model.activeStep == .issue)
+                // While you type, the branch blinks as haiku names the prompt again.
                 ReadoutRow(
-                    label: "branch", channel: .names, value: readout.branch,
-                    empty: "haiku names it", working: model.activeStep == .names && readout.branch == nil)
+                    label: "branch", channel: .names, value: readout.branch, empty: "haiku names it",
+                    working: model.activeStep == .names && readout.branch == nil || model.isNaming)
                 ReadoutRow(
                     label: "session", channel: .names, value: readout.session,
                     empty: "follows from the branch", working: model.activeStep == .names && readout.branch != nil)

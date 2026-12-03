@@ -86,12 +86,67 @@ final class AppModelTests: XCTestCase {
         return log.split(separator: "\n").filter { $0.hasPrefix(#"["-p""#) }.count
     }
 
+    func testTheBranchIsNamedWhileThePromptIsTypedAndTheRunUsesThatName() async throws {
+        let model = await startedModel()
+        model.namingDelay = .milliseconds(50)
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        await wait(for: "the name") { model.namedSlug?.slug == "weissman-score-panel" }
+        await wait(for: "the issue") { model.detected?.issue == "ENG-812" }
+        XCTAssertEqual(model.readout.branch, "eng-812-weissman-score-panel")
+        XCTAssertEqual(model.expectedBranch, "eng-812-weissman-score-panel")
+        XCTAssertFalse(model.isNaming)
+        XCTAssertEqual(try haikuCalls(), 1)
+
+        model.dryRun()
+        await model.waitForRun()
+        guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(plan.branch, "eng-812-weissman-score-panel")
+        XCTAssertEqual(try haikuCalls(), 1, "the dry run asked haiku again")
+    }
+
+    func testAShortPromptOrATypedBranchIsntNamed() async throws {
+        let model = await startedModel()
+        model.namingDelay = .milliseconds(50)
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.request.branch = "gilfoyle/fix"
+        model.request.prompt = "Fix the score panel"
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(model.namedSlug)
+        XCTAssertEqual(try haikuCalls(), 0)
+        XCTAssertEqual(model.readout.branch, "gilfoyle/fix")
+
+        // Clearing the branch hands the name back to haiku.
+        model.request.branch = ""
+        await wait(for: "the name") { model.namedSlug?.slug == "weissman-score-panel" }
+        XCTAssertEqual(model.readout.branch, "weissman-score-panel")
+    }
+
+    func testAnEditWhileHaikuIsNamingStopsIt() async throws {
+        world.environment["FAKE_CLAUDE_SLEEP"] = "20"
+        let model = await startedModel()
+        model.namingDelay = .milliseconds(50)
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix the score panel"
+        await wait(for: "haiku to be asked") { (try? self.haikuCalls()) == 1 }
+        XCTAssertTrue(model.isNaming)
+        let pid = try String(contentsOf: world.root.appendingPathComponent("log/claude.pid"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        model.request.prompt = "Fix"
+        XCTAssertFalse(model.isNaming)
+        await wait(for: "haiku to stop") { kill(pid_t(pid)!, 0) != 0 }
+    }
+
     func testAnIssueCanStandInForThePrompt() async throws {
         let model = await startedModel()
         model.request.project = "github:pied-piper/pied-piper"
         XCTAssertEqual(model.blocker, "write a prompt or name an issue")
         model.request.issue = "eng-812"
         XCTAssertTrue(model.canStart)
+        await wait(for: "the issue") { model.detected?.issue == "ENG-812" }
+        XCTAssertEqual(model.readout.branch, "eng-812")
 
         model.run()
         await model.waitForRun()

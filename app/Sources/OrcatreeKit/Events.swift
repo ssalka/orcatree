@@ -316,6 +316,8 @@ public enum BridgeEvent: Equatable, Sendable {
     case modes(ModeList)
     case worktrees([Worktree])
     case issue(IssueReference)
+    /// haiku's slug for the prompt, without the issue key.
+    case name(String)
     case plan(Plan)
     case result(RunResult)
     case failure(BridgeFailure)
@@ -348,6 +350,7 @@ extension BridgeLine {
     }
     private struct WarningPayload: Decodable { var message: String }
     private struct WorktreesPayload: Decodable { var worktrees: [Worktree] }
+    private struct NamePayload: Decodable { var slug: String }
 
     /// Decodes a line of the bridge's output.
     public init(json: String) throws {
@@ -372,6 +375,8 @@ extension BridgeLine {
             event = .worktrees(try decoder.decode(WorktreesPayload.self, from: data).worktrees)
         case "issue":
             event = .issue(try decoder.decode(IssueReference.self, from: data))
+        case "name":
+            event = .name(try decoder.decode(NamePayload.self, from: data).slug)
         case "plan":
             event = .plan(try decoder.decode(Plan.self, from: data))
         case "result":

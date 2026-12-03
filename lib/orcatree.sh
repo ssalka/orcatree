@@ -7,11 +7,11 @@
 #   bin/orcatree             the command line, which prints text or one JSON object
 #   libexec/orcatree-bridge  line-delimited JSON events, which the macOS app reads
 #
-# A front end fills in the request, which is the opt_* variables, mode_flags and prompt below.
-# parse_args does that from command line arguments, and read_prompt takes the prompt from stdin
-# when no argument gave one. Then plan_run checks everything and works out the names, and
-# create_run makes the worktree and starts Claude. To report things its own way, a front end
-# redefines any of these after sourcing the file:
+# A front end fills in the request, which is the opt_* variables, mode_flags, prompt and
+# known_slug below. parse_args does that from command line arguments, and read_prompt takes the
+# prompt from stdin when no argument gave one. Then plan_run checks everything and works out the
+# names, and create_run makes the worktree and starts Claude. To report things its own way, a
+# front end redefines any of these after sourcing the file:
 #
 #   warn <message>                   something worth saying that doesn't stop the run
 #   report_failure <code> <message>  show a failure. fail calls it, then exits
@@ -78,6 +78,9 @@ mode_flags=() # --<name> flags that aren't built in. Each one has to name a mode
 prompt=''
 prompt_given=0 # 1 when the prompt came from arguments, which always win over stdin
 prompt_assigned=0 # 1 when --issue came without a prompt, so the run wrote one
+# The branch slug haiku already gave for this prompt, when a front end asked ahead of the run, as
+# the app does while you type. The run then doesn't ask haiku again.
+known_slug=''
 
 run_dir=''
 naming_pid='' # haiku's pid while it's naming the branch, so that end_run can stop it
@@ -859,7 +862,12 @@ name_branch() {
     branch=$branch_slug
     return
   fi
-  ask_haiku
+  # A known slug that isn't one is ignored, and haiku is asked as usual.
+  if [ -n "$known_slug" ] && is_slug "$known_slug"; then
+    branch_slug=$known_slug
+  else
+    ask_haiku
+  fi
   [ -n "$issue_key" ] && branch_slug=$(lower "$issue_key")-$branch_slug
   branch=$branch_slug
 }

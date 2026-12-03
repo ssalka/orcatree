@@ -10,14 +10,19 @@
 #   orcatree-bridge modes [options]       the modes available, as `orcatree --help --json` lists
 #   orcatree-bridge worktrees [options]   the project's worktrees, to pick a parent for --child
 #   orcatree-bridge issue [options]       the issue reference in the prompt. It needs no Orca
-#   orcatree-bridge plan [options]        a dry run
-#   orcatree-bridge run [options]         a run
+#   orcatree-bridge name [options]        haiku's branch slug for the prompt, without the key
+#   orcatree-bridge plan [--slug <slug>] [options]   a dry run
+#   orcatree-bridge run [--slug <slug>] [options]    a run
 #
 # The options and the prompt are the command line's (see `orcatree --help`), and the prompt can
 # come on stdin in the same way. --json, --dry-run, --help and --version do nothing here. When
 # --project doesn't name the project, it comes from the folder the bridge runs in, and --child
 # nests the worktree under that folder's worktree. So the app starts the bridge in the folder it
 # means.
+#
+# Only the bridge takes --slug, and only as the first option. It's a slug that `name` gave for the
+# same prompt and project. The plan or run uses it instead of asking haiku again, so the branch is
+# the one the app showed while you typed.
 #
 # Events:
 #
@@ -28,8 +33,8 @@
 #    "command":"cd … && claude …"}
 #
 # The last line of a command that worked is an event named after what it returns: doctor, opened,
-# projects, modes, worktrees, issue, plan or result. When a command fails, the last line is the
-# error event. Its "exit" is the exit status, which is the command line's: 2 when nothing was
+# projects, modes, worktrees, issue, name, plan or result. When a command fails, the last line is
+# the error event. Its "exit" is the exit status, which is the command line's: 2 when nothing was
 # created, 1 after Orca was asked to create the worktree. When the worktree exists but Claude didn't
 # start in it, "command" is the command that starts Claude there by hand.
 #
@@ -233,6 +238,25 @@ cmd_issue() {
   printf '{"event":"issue","issue":%s,"link":%s}\n' "$(json_or_null "$issue_key")" "$link"
 }
 
+# name: ask haiku for the prompt's branch slug, the way a run would, so the app can show the
+# branch while you type. A TERM signal stops haiku, for when the prompt changed in the meantime.
+cmd_name() {
+  trap stop TERM INT
+  parse_args "$@"
+  if [ "$prompt_given" = 0 ] && [ ! -t 0 ]; then
+    prompt=$(cat)
+  fi
+  prompt=$(trim "$prompt")
+  [ -n "$prompt" ] || fail usage 'no prompt to name'
+  need orca jq claude
+  make_run_dir
+  # haiku is told the project's name, so it can leave it out.
+  resolve_project
+  find_issue
+  ask_haiku
+  printf '{"event":"name","slug":%s}\n' "$(json_string "$branch_slug")"
+}
+
 cmd_plan() {
   trap stop TERM INT
   parse_args "$@"
@@ -263,6 +287,11 @@ cmd_run() {
 main() {
   local command=${1:-}
   [ $# -gt 0 ] && shift
+  if [ "${1:-}" = --slug ] && { [ "$command" = plan ] || [ "$command" = run ]; }; then
+    [ $# -ge 2 ] || fail usage '--slug needs a value'
+    known_slug=$2
+    shift 2
+  fi
   case $command in
     doctor) cmd_doctor ;;
     open) cmd_open ;;
@@ -270,6 +299,7 @@ main() {
     modes) cmd_modes "$@" ;;
     worktrees) cmd_worktrees "$@" ;;
     issue) cmd_issue "$@" ;;
+    name) cmd_name "$@" ;;
     plan) cmd_plan "$@" ;;
     run) cmd_run "$@" ;;
     *) fail usage "orcatree-bridge has no command \"$command\"" ;;

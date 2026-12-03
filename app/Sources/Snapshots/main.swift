@@ -71,6 +71,7 @@ func typed() -> AppModel.Preview {
     preview.request.prompt = prompt
     preview.request.start = .mode("grill")
     preview.detected = IssueReference(issue: "ENG-812", link: link)
+    preview.slug = "weissman-score-panel"
     return preview
 }
 

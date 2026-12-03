@@ -126,8 +126,10 @@ its tooltip names the flag.
 
 - **plan** shows the project, mode, issue, branch and session name. Each of the four things a run
   names has a colour, and the control that sets it carries the same colour. The issue is found
-  while you type. During a run, the names fill in as each step reports, and the eight lamps
-  at the bottom are the eight steps of [a run](#what-a-run-does).
+  while you type. Once the prompt has three words, haiku names the branch whenever you pause for
+  a second, and the empty branch field shows that name too. A dry run or run then uses that name
+  instead of asking haiku again. During a run, the names fill in as each step reports, and the
+  eight lamps at the bottom are the eight steps of [a run](#what-a-run-does).
 - **json** is what `--json` prints for the last dry run or run.
 - **cli** is the same request as an `orcatree` command. After a dry run it also lists the `orca`
   calls a run would make.

@@ -53,6 +53,11 @@ public final class AppModel {
     public internal(set) var detected: IssueReference?
     /// Why the issue field's value can't be used.
     public internal(set) var issueProblem: String?
+    /// haiku's slug for the prompt, asked for while it's typed. It can be for an earlier version
+    /// of the prompt while haiku names the current one.
+    public internal(set) var namedSlug: NamedSlug?
+    /// True while haiku is naming the prompt as it's typed.
+    public internal(set) var isNaming = false
     /// Why the app can't reach the library at all.
     public internal(set) var startupProblem: String?
     public internal(set) var isStartingOrca = false
@@ -84,6 +89,7 @@ public final class AppModel {
     private var process: BridgeProcess?
     private var runTask: Task<Void, Never>?
     private var issueTask: Task<Void, Never>?
+    private var namingTask: Task<Void, Never>?
     private var settingsTask: Task<Void, Never>?
     private var refreshGeneration = 0
     private var projectGeneration = 0
@@ -137,6 +143,19 @@ public final class AppModel {
         return nil
     }
 
+    /// The branch a run would make, as far as the window knows before one: the branch field,
+    /// then the issue alone when it stands in for the prompt, then haiku's slug with the issue key
+    /// in front, as the library's `name_branch` makes it.
+    public var expectedBranch: String? {
+        if let branch = request.branch.trimmed.nonEmpty { return branch }
+        let issue = detected?.issue?.lowercased()
+        if request.prompt.trimmed.isEmpty {
+            return request.issue.trimmed.isEmpty ? nil : issue
+        }
+        guard let slug = namedSlug?.slug else { return nil }
+        return [issue, slug].compactMap { $0 }.joined(separator: "-")
+    }
+
     public var canStart: Bool {
         blocker == nil && !isWorking
     }
@@ -147,7 +166,7 @@ public final class AppModel {
         var readout = Readout(
             project: selectedProject?.name, repo: selectedProject?.path, mode: request.mode,
             skill: selectedMode?.skill ?? request.skill?.trimmed.droppingSlash.nonEmpty,
-            issue: detected?.issue, link: detected?.link, branch: request.branch.trimmed.nonEmpty)
+            issue: detected?.issue, link: detected?.link, branch: expectedBranch)
         switch phase {
         case .idle:
             break
@@ -451,6 +470,11 @@ public final class AppModel {
         if request.prompt != old.prompt || request.issue != old.issue {
             detectIssue()
         }
+        if request.prompt != old.prompt || request.project != old.project
+            || request.branch.trimmed.isEmpty != old.branch.trimmed.isEmpty
+        {
+            nameBranch()
+        }
     }
 
     /// Turns a mode's key on, or off when it's on already. Turning one on turns the others off,
@@ -502,6 +526,76 @@ public final class AppModel {
         }
     }
 
+    /// How many words the prompt needs before haiku is asked to name it. With fewer, there's
+    /// too little to name.
+    static let namingWords = 3
+
+    /// How long typing has to pause before haiku is asked, so it isn't asked on every key.
+    var namingDelay = Duration.seconds(1)
+
+    /// Asks haiku for the prompt's branch slug, once typing pauses. A name that's already being
+    /// asked for is stopped, because the prompt it's for has changed.
+    private func nameBranch() {
+        stopNaming()
+        let prompt = request.prompt.trimmed
+        guard let project = request.project,
+            prompt.split(whereSeparator: \.isWhitespace).count >= Self.namingWords
+        else {
+            namedSlug = nil
+            return
+        }
+        // A branch typed in the field means haiku isn't needed. The slug is kept for when the
+        // field is cleared again, and then it may already be the one for this prompt.
+        guard request.branch.trimmed.isEmpty, currentSlug == nil, let bridge else { return }
+        let folder = neutralFolder
+        let delay = namingDelay
+        namingTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.isNaming = true
+            let slug = await Self.askHaiku(bridge, prompt: prompt, project: project, directory: folder)
+            guard !Task.isCancelled, let self else { return }
+            isNaming = false
+            // A failure leaves the branch to the run, which reports what went wrong.
+            namedSlug = slug.map { NamedSlug(prompt: prompt, project: project, slug: $0) }
+        }
+    }
+
+    private func stopNaming() {
+        namingTask?.cancel()
+        namingTask = nil
+        isNaming = false
+    }
+
+    /// The bridge's `name` command. Cancelling the task stops the bridge, and haiku with it.
+    private static func askHaiku(
+        _ bridge: Bridge, prompt: String, project: String, directory: URL
+    ) async -> String? {
+        guard let process = try? bridge.start(
+            "name", arguments: ["--project", project], input: prompt, directory: directory)
+        else { return nil }
+        return await withTaskCancellationHandler {
+            do {
+                for try await line in process.lines where line.event.isFinal {
+                    if case .name(let slug) = line.event { return slug }
+                    return nil
+                }
+            } catch {}
+            return nil
+        } onCancel: {
+            process.stop()
+        }
+    }
+
+    /// The slug haiku gave for the prompt and project as they are now, which a run can use
+    /// instead of asking haiku again.
+    var currentSlug: String? {
+        guard let namedSlug, namedSlug.prompt == request.prompt.trimmed,
+            namedSlug.project == request.project
+        else { return nil }
+        return namedSlug.slug
+    }
+
     // MARK: Runs
 
     public func dryRun() {
@@ -522,9 +616,20 @@ public final class AppModel {
         startedRequest = request
         if page == .prompts { page = .plan }
         let command = kind == .plan ? "plan" : "run"
+        var arguments = request.arguments
+        if request.branch.trimmed.isEmpty {
+            if let slug = currentSlug {
+                arguments = ["--slug", slug] + arguments
+            } else {
+                // haiku hasn't named this prompt yet, so the run asks it, and the screen
+                // shouldn't show the name of an earlier prompt in the meantime.
+                stopNaming()
+                namedSlug = nil
+            }
+        }
         do {
             let process = try bridge.start(
-                command, arguments: request.arguments, input: request.prompt,
+                command, arguments: arguments, input: request.prompt,
                 directory: request.directory ?? neutralFolder)
             self.process = process
             runTask = Task { [weak self] in
@@ -655,6 +760,19 @@ public final class AppModel {
     /// app happens to run. A run that nests under a parent runs in the parent instead.
     private var neutralFolder: URL {
         URL(fileURLWithPath: "/")
+    }
+}
+
+/// haiku's slug for a prompt, and the prompt and project it named.
+public struct NamedSlug: Equatable, Sendable {
+    public var prompt: String
+    public var project: String
+    public var slug: String
+
+    public init(prompt: String, project: String, slug: String) {
+        self.prompt = prompt
+        self.project = project
+        self.slug = slug
     }
 }
 

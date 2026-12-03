@@ -223,6 +223,48 @@ events() {
 }
 
 # ---------------------------------------------------------------------------------------------
+# name
+
+@test "name asks haiku for the prompt's slug, told the project's name" {
+  cd "$ROOT/elsewhere"
+  run --separate-stderr piped 'Rework the score panel (ENG-812)' name --project aviato-web
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"event":"name","slug":"weissman-score-panel"}' ]
+  jq -e '.[11] | contains("already in the aviato-web project")' "$FAKE_LOG_DIR/claude.log"
+  [ -z "$(ls "$TMPDIR")" ]
+}
+
+@test "name leaves out the key haiku put in anyway" {
+  FAKE_CLAUDE_SLUG=eng-812-weissman-score run --separate-stderr piped 'Fix ENG-812' name
+  [ "$output" = '{"event":"name","slug":"weissman-score"}' ]
+}
+
+@test "name without a prompt, or with haiku failing, is an error" {
+  run --separate-stderr bridge name
+  [ "$status" -eq 2 ]
+  jq -e '.error.code == "usage"' <<<"$output"
+  FAKE_CLAUDE_FAIL=1 run --separate-stderr piped 'Fix it' name
+  [ "$status" -eq 2 ]
+  jq -e '.error.code == "naming_failed"' <<<"$output"
+}
+
+@test "a TERM signal stops name and haiku with it" {
+  printf 'Fix it' | FAKE_CLAUDE_SLEEP=20 "${ORCATREE_TEST_BASH:-bash}" "$BRIDGE_BIN" name \
+    >"$ROOT/out" 2>/dev/null 3>&- &
+  local pid=$! tries=0 status=0
+  until [ -s "$FAKE_LOG_DIR/claude.pid" ]; do
+    sleep 0.1
+    tries=$((tries + 1))
+    [ "$tries" -lt 100 ] || return 1
+  done
+  kill -TERM "$pid"
+  wait "$pid" || status=$?
+  [ "$status" -eq 2 ]
+  jq -e '.error.code == "stopped"' "$ROOT/out"
+  run ! kill -0 "$(cat "$FAKE_LOG_DIR/claude.pid")"
+}
+
+# ---------------------------------------------------------------------------------------------
 # plan
 
 @test "plan reports each step, then the plan a dry run prints" {
@@ -260,6 +302,20 @@ events() {
     and .state.issue == null' <<<"$(events step | sed -n 4p)"
   jq -e '.step == "names" and .state.issue == "ENG-812" and .state.branch == null' \
     <<<"$(events step | sed -n 5p)"
+}
+
+@test "a plan with --slug uses it and doesn't ask haiku" {
+  run --separate-stderr bridge plan --slug middle-out-compression 'Rework it (ENG-812)'
+  [ "$status" -eq 0 ]
+  jq -e '.branch == "eng-812-middle-out-compression"' <<<"$(last_event)"
+  [ ! -s "$FAKE_LOG_DIR/claude.log" ]
+}
+
+@test "a --slug that isn't a slug is ignored, and haiku is asked" {
+  run --separate-stderr bridge plan --slug 'Not A Slug' 'Fix it'
+  [ "$status" -eq 0 ]
+  jq -e '.branch == "weissman-score-panel"' <<<"$(last_event)"
+  [ -s "$FAKE_LOG_DIR/claude.log" ]
 }
 
 @test "a plan takes the prompt from stdin" {
