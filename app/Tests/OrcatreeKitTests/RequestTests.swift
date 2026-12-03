@@ -27,14 +27,6 @@ final class RequestTests: XCTestCase {
         XCTAssertEqual(request.directory?.path, "/w")
     }
 
-    func testAModeWinsOverASkill() {
-        var request = RunRequest()
-        request.skill = "brainstorming"
-        XCTAssertEqual(request.arguments, ["--skill", "brainstorming"])
-        request.mode = "grill"
-        XCTAssertEqual(request.arguments, ["--grill"])
-    }
-
     func testTheCommandLineQuotesWhatAShellWouldSplit() {
         var request = RunRequest()
         request.project = "github:pied-piper/pied-piper"

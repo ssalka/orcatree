@@ -129,12 +129,7 @@ private struct ControlsColumn: View {
                     parent
                 }
                 GridRow {
-                    modeKeys.gridCellColumns(2)
-                    FieldBox(
-                        label: "skill",
-                        text: Binding(get: { model.request.skill }, set: { model.set(skill: $0) }),
-                        placeholder: "or any /skill", problem: model.problemField == .mode,
-                        help: "--skill: start with a skill you haven't made a mode for")
+                    modeKeys.gridCellColumns(3)
                 }
                 GridRow {
                     FieldBox(
@@ -237,13 +232,13 @@ private struct ControlsColumn: View {
             }
             FlowLayout(spacing: 6) {
                 Button("none") {
-                    model.select(mode: nil)
+                    model.request.mode = nil
                 }
                 .buttonStyle(KeyStyle(kind: model.request.mode == nil ? .selected : .plain, height: 28))
                 .help("No mode: the prompt goes in as it is")
                 ForEach(model.modes) { mode in
                     Button(mode.name) {
-                        model.select(mode: mode.name)
+                        model.request.mode = mode.name
                     }
                     .buttonStyle(
                         KeyStyle(kind: model.request.mode == mode.name ? .selected : .plain, height: 28))

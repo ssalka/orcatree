@@ -80,22 +80,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.issueProblem)
     }
 
-    func testAModeAndASkillReplaceEachOther() async {
-        let model = await startedModel()
-        model.set(skill: "brainstorming")
-        model.select(mode: "grill")
-        XCTAssertEqual(model.request.skill, "")
-        XCTAssertEqual(model.readout.skill, "grill-me")
-        model.set(skill: "/brainstorming")
-        XCTAssertNil(model.request.mode)
-        XCTAssertEqual(model.readout.skill, "brainstorming")
-    }
-
     func testADryRunPlansAndCreatesNothing() async throws {
         let model = await startedModel()
         model.request.project = "github:pied-piper/pied-piper"
         model.request.prompt = "Rework the score panel (ENG-812)"
-        model.select(mode: "proto")
+        model.request.mode = "proto"
         XCTAssertTrue(model.canStart)
 
         model.dryRun()
@@ -123,7 +112,7 @@ final class AppModelTests: XCTestCase {
         let model = await startedModel()
         model.request.project = "github:pied-piper/pied-piper"
         model.request.prompt = "Rework the score panel (ENG-812)"
-        model.select(mode: "grill")
+        model.request.mode = "grill"
         model.request.background = true
 
         model.run()
@@ -147,7 +136,7 @@ final class AppModelTests: XCTestCase {
         model.request.project = "github:pied-piper/pied-piper"
         await wait(for: "the worktrees") { model.worktrees.count == 2 }
         model.request.prompt = "Rework the score panel (ENG-812)"
-        model.select(mode: "grill")
+        model.request.mode = "grill"
         model.request.parent = model.worktrees[0]
         model.request.branch = "gilfoyle/panel"
         model.request.model = "sonnet"
@@ -273,13 +262,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.request.mode, "proto")
         XCTAssertEqual(model.request.prompt, "Try drag-to-reorder")
 
+        // No mode starts /brainstorming, so it stays in the prompt.
         model.use(PromptFile(session: "x", url: url, modified: .now, text: "/brainstorming Cut onboarding"))
         XCTAssertNil(model.request.mode)
-        XCTAssertEqual(model.request.skill, "brainstorming")
+        XCTAssertEqual(model.request.prompt, "/brainstorming Cut onboarding")
 
         model.use(PromptFile(session: "lead-x", url: url, modified: .now, text: "Add a dark mode toggle"))
         XCTAssertNil(model.request.mode)
-        XCTAssertEqual(model.request.skill, "")
         XCTAssertEqual(model.request.prompt, "Add a dark mode toggle")
     }
 

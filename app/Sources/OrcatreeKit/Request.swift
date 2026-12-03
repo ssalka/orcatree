@@ -5,9 +5,8 @@ public struct RunRequest: Equatable, Sendable {
     public var prompt = ""
     /// The project's id. The command line also takes a name, but an id can't be ambiguous.
     public var project: String?
-    /// A mode's name. Only one of a mode and a skill can start a run.
+    /// A mode's name.
     public var mode: String?
-    public var skill = ""
     public var issue = ""
     public var branch = ""
     public var base = ""
@@ -32,8 +31,6 @@ public struct RunRequest: Equatable, Sendable {
         }
         if let mode {
             arguments.append("--\(mode)")
-        } else if !skill.trimmed.isEmpty {
-            arguments += ["--skill", skill.trimmed]
         }
         for (flag, value) in [
             ("--issue", issue), ("--branch", branch), ("--base", base), ("--model", model),

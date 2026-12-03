@@ -46,8 +46,7 @@ private struct PlanPage: View {
                     label: "project", channel: .project, value: readout.project,
                     detail: readout.repo?.tildified, working: model.activeStep == .project)
                 ReadoutRow(
-                    label: "mode", channel: .mode, value: readout.mode ?? readout.skill.map { "/\($0)" },
-                    detail: readout.mode != nil ? readout.skill.map { "/\($0)" } : readout.skill != nil ? "--skill" : nil,
+                    label: "mode", channel: .mode, value: readout.mode, detail: readout.skill.map { "/\($0)" },
                     empty: "none", working: model.activeStep == .mode)
                 ReadoutRow(
                     label: "issue", channel: .issue, value: readout.issue ?? (readout.link == nil ? nil : "linked"),

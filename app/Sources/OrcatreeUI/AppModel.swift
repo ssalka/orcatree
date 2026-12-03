@@ -137,8 +137,8 @@ public final class AppModel {
     public var readout: Readout {
         var readout = Readout(
             project: selectedProject?.name, repo: selectedProject?.path, mode: request.mode,
-            skill: selectedMode?.skill ?? request.skill.trimmed.droppingSlash.nonEmpty,
-            issue: detected?.issue, link: detected?.link, branch: request.branch.trimmed.nonEmpty)
+            skill: selectedMode?.skill, issue: detected?.issue, link: detected?.link,
+            branch: request.branch.trimmed.nonEmpty)
         switch phase {
         case .idle:
             break
@@ -231,7 +231,7 @@ public final class AppModel {
         case "usage":
             for (flag, field) in [
                 ("--branch", Field.branch), ("--issue", .issue), ("--child", .parent),
-                ("--skill", .mode), ("no prompt", .prompt),
+                ("no prompt", .prompt),
             ] where failure.message.contains(flag) {
                 return field
             }
@@ -287,8 +287,6 @@ public final class AppModel {
         }
         if let mode = readout.mode {
             rows.append(("mode", "--\(mode)" + (readout.skill.map { " (/\($0))" } ?? "")))
-        } else if let skill = readout.skill {
-            rows.append(("mode", "--skill /\(skill)"))
         } else {
             rows.append(("mode", "none"))
         }
@@ -443,18 +441,6 @@ public final class AppModel {
         }
     }
 
-    /// Picks a mode, which clears the skill, because only one of them can start a run.
-    public func select(mode: String?) {
-        request.mode = mode
-        if mode != nil { request.skill = "" }
-    }
-
-    /// Sets the skill, which clears the mode.
-    public func set(skill: String) {
-        request.skill = skill
-        if !skill.trimmed.isEmpty { request.mode = nil }
-    }
-
     /// Clears the prompt and the options that belong to one piece of work. The project, the mode
     /// and the model stay, because the next prompt usually wants them too.
     public func newPrompt() {
@@ -588,25 +574,20 @@ public final class AppModel {
         promptFiles = PromptFile.load(from: URL(fileURLWithPath: folder))
     }
 
-    /// Puts an earlier prompt back in the editor, with the mode or skill it started with.
+    /// Puts an earlier prompt back in the editor, with the mode it started with. A skill that no
+    /// mode starts stays at the start of the prompt, where it does the same thing.
     public func use(_ file: PromptFile) {
         guard !isWorking else { return }
         let parts = file.parts
         var request = self.request
-        request.prompt = parts.prompt
         request.issue = ""
         request.branch = ""
-        if let skill = parts.skill {
-            if let mode = modes.first(where: { $0.skill == skill }) {
-                request.mode = mode.name
-                request.skill = ""
-            } else {
-                request.mode = nil
-                request.skill = skill
-            }
+        if let skill = parts.skill, let mode = modes.first(where: { $0.skill == skill }) {
+            request.mode = mode.name
+            request.prompt = parts.prompt
         } else {
             request.mode = nil
-            request.skill = ""
+            request.prompt = file.text
         }
         self.request = request
         page = .plan
@@ -710,9 +691,5 @@ extension String {
 
     var nonEmpty: String? {
         isEmpty ? nil : self
-    }
-
-    var droppingSlash: String {
-        hasPrefix("/") ? String(dropFirst()) : self
     }
 }
