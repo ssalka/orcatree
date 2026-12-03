@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #
 # Fake claude for the bats tests. It appends every call to $FAKE_LOG_DIR/claude.log as a JSON
-# array of its arguments, and the folder it ran in to claude-cwd.log. For `claude -p`, which
-# orcatree uses to name the branch, it replies with a canned slug.
+# array of its arguments, and the folder it ran in to claude-cwd.log, and it writes its pid to
+# claude.pid. For `claude -p`, which orcatree uses to name the branch, it replies with a canned
+# slug.
 #
 # Optional knobs:
 #   FAKE_CLAUDE_SLUG     the reply to `claude -p` (default: weissman-score-panel)
@@ -28,6 +29,7 @@ for arg in "$@"; do
 done
 printf '%s]\n' "$out" >>"$FAKE_LOG_DIR/claude.log"
 pwd -P >>"$FAKE_LOG_DIR/claude-cwd.log"
+echo $$ >"$FAKE_LOG_DIR/claude.pid"
 
 case " $* " in
   *' -p '*)

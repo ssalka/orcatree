@@ -11,7 +11,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: shellcheck --version
-      - run: shellcheck bin/orcatree install.sh test/fakes/orca test/fakes/claude test/orcatree.bats
+      # -x follows the front ends into lib/orcatree.sh, which they source.
+      - run: >-
+          shellcheck -x bin/orcatree libexec/orcatree-bridge install.sh app/build.sh
+          test/fakes/orca test/fakes/claude test/helpers.bash test/orcatree.bats test/bridge.bats
 
   test:
     name: bats (bash 5, Linux)
@@ -41,3 +44,14 @@ jobs:
       - run: bats test
         env:
           ORCATREE_TEST_BASH: /bin/bash
+
+  app:
+    # The app's tests run the bridge against the same fake orca and claude as the bats tests.
+    name: macOS app (swift build, swift test)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install yq
+      - run: swift --version && yq --version && jq --version
+      - run: swift build --package-path app
+      - run: swift test --package-path app

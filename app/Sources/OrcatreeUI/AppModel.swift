@@ -1,0 +1,704 @@
+import Foundation
+import Observation
+import OrcatreeKit
+
+/// The window's state. Everything it knows about projects, modes, issues and names comes from
+/// the bridge. It only keeps what the bridge said and decides what to show.
+@MainActor
+@Observable
+public final class AppModel {
+    public enum Kind: Sendable {
+        case plan, run
+    }
+
+    public enum Phase: Equatable {
+        case idle
+        case working(Kind)
+        case planned(Plan)
+        case done(RunResult)
+        case failed(BridgeFailure, Kind)
+    }
+
+    /// The pages of the screen.
+    public enum Page: String, CaseIterable, Identifiable {
+        case plan, json, cli, prompts
+
+        public var id: String { rawValue }
+    }
+
+    public enum Lamp: Equatable {
+        case off, done, active, failed
+    }
+
+    /// The controls a failure can point at.
+    public enum Field: String {
+        case prompt, project, parent, mode, issue, branch, base
+    }
+
+    // MARK: The request
+
+    public var request = RunRequest() {
+        didSet { requestChanged(from: oldValue) }
+    }
+
+    // MARK: What the bridge has reported
+
+    public internal(set) var doctor: Doctor?
+    public internal(set) var projects: [Project] = []
+    public internal(set) var modeList: ModeList?
+    public internal(set) var worktrees: [Worktree] = []
+    /// Problems with a config file, from the last time the modes were listed.
+    public internal(set) var notices: [String] = []
+    /// The issue reference found in the prompt as it's typed.
+    public internal(set) var detected: IssueReference?
+    /// Why the issue field's value can't be used.
+    public internal(set) var issueProblem: String?
+    /// Why the app can't reach the library at all.
+    public internal(set) var startupProblem: String?
+    public internal(set) var isStartingOrca = false
+    public internal(set) var isLoading = true
+
+    // MARK: The run
+
+    public internal(set) var phase: Phase = .idle
+    public internal(set) var step: Step?
+    public internal(set) var state: RunState?
+    public internal(set) var warnings: [String] = []
+    /// The last line of the plan or run, as the bridge printed it.
+    public internal(set) var finalJSON: String?
+    public var page: Page = .plan
+    /// The prompt files earlier runs left behind, newest first.
+    public internal(set) var promptFiles: [PromptFile] = []
+
+    // MARK: Settings
+
+    /// The environment variables set in the settings window.
+    public internal(set) var settings: [String: String]
+    /// The environment the app got from your shell, before the settings.
+    public internal(set) var shellEnvironment: [String: String] = [:]
+
+    private var bridge: Bridge?
+    private let preferences: Preferences
+    private var process: BridgeProcess?
+    private var runTask: Task<Void, Never>?
+    private var issueTask: Task<Void, Never>?
+    private var settingsTask: Task<Void, Never>?
+    private var refreshGeneration = 0
+    private var projectGeneration = 0
+
+    /// - Parameter bridge: a bridge to use as it is. The app passes nil, and the model then finds
+    ///   the script and asks the shell for its environment in `start()`.
+    public init(bridge: Bridge? = nil, defaults: UserDefaults = .standard) {
+        self.bridge = bridge
+        preferences = Preferences(defaults: defaults)
+        settings = preferences.environment
+        shellEnvironment = bridge?.environment ?? [:]
+    }
+
+    // MARK: Derived state
+
+    public var modes: [Mode] { modeList?.modes ?? [] }
+
+    public var isWorking: Bool {
+        if case .working = phase { return true }
+        return false
+    }
+
+    public var selectedProject: Project? {
+        projects.first { $0.id == request.project }
+    }
+
+    public var selectedMode: Mode? {
+        modes.first { $0.name == request.mode }
+    }
+
+    /// Why a run can't start yet, in the order the problems have to be fixed.
+    public var blocker: String? {
+        if let startupProblem { return startupProblem }
+        if isLoading && doctor == nil { return "looking for orca" }
+        if let problem = doctor?.problem { return problem }
+        if projects.isEmpty {
+            return doctor?.orca == .running ? "orca has no projects yet" : "orca isn't running"
+        }
+        guard let project = selectedProject else { return "pick a project" }
+        if project.path == nil { return "\(project.name) has no checkout on this machine" }
+        if request.prompt.trimmed.isEmpty { return "write a prompt" }
+        return nil
+    }
+
+    public var canStart: Bool {
+        blocker == nil && !isWorking
+    }
+
+    /// What the screen shows for each name: the bridge's answer once there is one, and before
+    /// that what the controls say.
+    public var readout: Readout {
+        var readout = Readout(
+            project: selectedProject?.name, repo: selectedProject?.path, mode: request.mode,
+            skill: selectedMode?.skill ?? request.skill.trimmed.droppingSlash.nonEmpty,
+            issue: detected?.issue, link: detected?.link, branch: request.branch.trimmed.nonEmpty)
+        switch phase {
+        case .idle:
+            break
+        case .working, .failed:
+            if let state { readout.merge(state) }
+            if case .failed(let failure, _) = phase, let worktree = failure.worktree {
+                readout.worktree = worktree.path
+            }
+        case .planned(let plan):
+            readout = Readout(
+                project: plan.project, repo: plan.repo, mode: plan.mode, skill: plan.skill,
+                issue: plan.issue, link: plan.link, branch: plan.branch, session: plan.session,
+                promptFile: plan.promptFile)
+        case .done(let result):
+            readout = Readout(
+                project: result.project, repo: result.repo, mode: result.mode, skill: result.skill,
+                issue: result.issue, link: result.link, branch: result.branch,
+                session: result.session, promptFile: result.promptFile,
+                worktree: result.worktree.path, terminal: result.terminal ?? "unknown")
+        }
+        return readout
+    }
+
+    /// The step being worked out, which the screen marks on the rows it will fill in.
+    public var activeStep: Step? {
+        isWorking ? step : nil
+    }
+
+    public func lamp(for target: Step) -> Lamp {
+        let order = Step.allCases
+        let index = order.firstIndex(of: target) ?? 0
+        switch phase {
+        case .idle:
+            return .off
+        case .working:
+            guard let step, let current = order.firstIndex(of: step) else { return .off }
+            return index < current ? .done : index == current ? .active : .off
+        case .planned:
+            return Step.planned.contains(target) ? .done : .off
+        case .done:
+            return .done
+        case .failed(let failure, _):
+            guard let step = failure.step, let failed = order.firstIndex(of: step) else { return .off }
+            return index < failed ? .done : index == failed ? .failed : .off
+        }
+    }
+
+    public enum Tone {
+        case quiet, active, good, bad
+    }
+
+    /// One line that says where things stand.
+    public var status: (text: String, tone: Tone) {
+        switch phase {
+        case .idle:
+            if let blocker { return (blocker, .quiet) }
+            return ("ready", .quiet)
+        case .working(let kind):
+            guard let step else { return (kind == .plan ? "starting a dry run" : "starting", .active) }
+            return (step.activity, .active)
+        case .planned:
+            return ("dry run. nothing was created", .good)
+        case .done(let result):
+            return ("claude is working in \(result.session)", .good)
+        case .failed(let failure, _):
+            let outcome = failure.worktree != nil
+                ? "the worktree exists" : failure.afterCreate ? "the worktree may exist" : "nothing was created"
+            if failure.code == "stopped" {
+                return ("stopped. \(outcome)", .bad)
+            }
+            // The control an error is about says more than the step it turned up in. A bad
+            // base, for one, is found during the mode step.
+            let place = (problemField?.rawValue ?? failure.step?.rawValue).map { " at \($0)" } ?? ""
+            return ((failure.afterCreate ? "failed" : "stopped") + "\(place). \(outcome)", .bad)
+        }
+    }
+
+    /// The control a failure is about, so that it can be marked.
+    public var problemField: Field? {
+        guard case .failed(let failure, _) = phase else { return nil }
+        switch failure.code {
+        case "project_not_found", "project_ambiguous", "project_unavailable", "no_project":
+            return .project
+        case "skill_not_found", "multiple_modes", "config_invalid":
+            return .mode
+        case "base_not_found":
+            return .base
+        case "naming_failed":
+            return .branch
+        case "usage":
+            for (flag, field) in [
+                ("--branch", Field.branch), ("--issue", .issue), ("--child", .parent),
+                ("--skill", .mode), ("no prompt", .prompt),
+            ] where failure.message.contains(flag) {
+                return field
+            }
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    /// The request as an `orcatree` command.
+    public var commandLine: String {
+        var name: String?
+        if let project = selectedProject, projects.filter({ $0.name == project.name }).count == 1 {
+            name = project.name
+        }
+        return request.commandLine(projectName: name)
+    }
+
+    /// The orca calls a dry run said it would make.
+    public var plannedCommands: [String] {
+        guard case .planned(let plan) = phase else { return [] }
+        return plan.commands.map(shellWords)
+    }
+
+    /// The plan, result or error as `orcatree --json` prints it: the bridge's line without the
+    /// members the bridge adds.
+    public var jsonText: String? {
+        guard let finalJSON, let data = finalJSON.data(using: .utf8),
+            var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        for key in ["event", "repo", "link", "step", "exit"] {
+            object.removeValue(forKey: key)
+        }
+        guard let pretty = try? JSONSerialization.data(
+            withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        else { return nil }
+        // Foundation writes `"key" : value`. jq, and so the command line, writes `"key": value`.
+        return String(decoding: pretty, as: UTF8.self)
+            .replacing(#/(?m)^(\s*"(?:[^"\\]|\\.)*") : /#) { "\($0.1): " }
+    }
+
+    /// The readout as the command line prints it, for the clipboard.
+    public var readoutText: String {
+        let readout = readout
+        var rows: [(String, String)] = []
+        if let project = readout.project {
+            rows.append(("project", project + (readout.repo.map { " (\($0.tildified))" } ?? "")))
+        }
+        if let mode = readout.mode {
+            rows.append(("mode", "--\(mode)" + (readout.skill.map { " (/\($0))" } ?? "")))
+        } else if let skill = readout.skill {
+            rows.append(("mode", "--skill /\(skill)"))
+        } else {
+            rows.append(("mode", "none"))
+        }
+        rows.append(("issue", readout.issue ?? "none"))
+        if let link = readout.link { rows.append(("link", "\(link.flag) \(link.value)")) }
+        if let worktree = readout.worktree { rows.append(("worktree", worktree)) }
+        if let branch = readout.branch { rows.append(("branch", branch)) }
+        if let session = readout.session { rows.append(("session", session)) }
+        if let terminal = readout.terminal { rows.append(("terminal", terminal)) }
+        if let file = readout.promptFile { rows.append(("prompt", file.tildified)) }
+        return rows.map { $0.0.padding(toLength: 9, withPad: " ", startingAt: 0) + " " + $0.1 }
+            .joined(separator: "\n")
+    }
+
+    /// What the copy key puts on the clipboard for the page that's showing.
+    public var pageText: String? {
+        switch page {
+        case .plan:
+            return readoutText
+        case .json:
+            return jsonText
+        case .cli:
+            return ([commandLine] + plannedCommands).joined(separator: "\n")
+        case .prompts:
+            return nil
+        }
+    }
+
+    // MARK: Starting up and refreshing
+
+    /// Finds the bridge, asks the shell for its environment, and loads what the window shows.
+    public func start() async {
+        if bridge == nil {
+            guard let script = Bridge.locateScript() else {
+                startupProblem = "this copy of the app has no orcatree library in it"
+                isLoading = false
+                return
+            }
+            shellEnvironment = await ShellEnvironment.load()
+            bridge = Bridge(script: script, environment: environment)
+        }
+        await refresh()
+    }
+
+    /// Asks the bridge again for the dependencies, the projects and the modes.
+    public func refresh() async {
+        guard let bridge else { return }
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        isLoading = true
+        defer { if generation == refreshGeneration { isLoading = false } }
+
+        do {
+            guard case .doctor(let doctor) = try await bridge.query("doctor", directory: neutralFolder).event,
+                generation == refreshGeneration
+            else { return }
+            self.doctor = doctor
+            startupProblem = nil
+        } catch {
+            guard generation == refreshGeneration else { return }
+            startupProblem = "the orcatree library didn't answer: \(error.localizedDescription)"
+            return
+        }
+
+        if doctor?.orca == .running {
+            if case .projects(let list)? = try? await bridge.query("projects", directory: neutralFolder).event,
+                generation == refreshGeneration
+            {
+                projects = list.projects
+                chooseProject(default: list.default)
+            }
+        }
+        await loadProjectData()
+        loadPromptFiles()
+    }
+
+    /// Starts Orca, which a run would also do, and then loads its projects.
+    public func startOrca() async {
+        guard let bridge, !isStartingOrca else { return }
+        isStartingOrca = true
+        _ = try? await bridge.query("open", directory: neutralFolder)
+        isStartingOrca = false
+        await refresh()
+    }
+
+    private func chooseProject(default defaultProject: String?) {
+        let known = Set(projects.map(\.id))
+        if let current = request.project, known.contains(current) { return }
+        let candidates = [preferences.lastProject, defaultProject]
+        request.project = candidates.compactMap { $0 }.first(where: known.contains)
+    }
+
+    /// Loads the modes and worktrees of the selected project. Without a project, only your own
+    /// modes are listed.
+    private func loadProjectData() async {
+        guard let bridge else { return }
+        projectGeneration += 1
+        let generation = projectGeneration
+        let arguments = request.project.map { ["--project", $0] } ?? []
+
+        var list: ModeList?
+        var notices: [String] = []
+        do {
+            let reply = try await bridge.query("modes", arguments: arguments, directory: neutralFolder)
+            if case .modes(let modes) = reply.event { list = modes }
+            notices = reply.warnings
+        } catch let failure as BridgeFailure {
+            notices = [failure.message]
+        } catch {
+            notices = [error.localizedDescription]
+        }
+
+        var worktrees: [Worktree] = []
+        if request.project != nil, doctor?.orca == .running,
+            case .worktrees(let found)? = try? await bridge.query(
+                "worktrees", arguments: arguments, directory: neutralFolder).event
+        {
+            worktrees = found
+        }
+
+        guard generation == projectGeneration else { return }
+        modeList = list
+        self.notices = notices
+        self.worktrees = worktrees
+        // A mode or parent that the new project doesn't have can't stay selected.
+        if let mode = request.mode, !modes.contains(where: { $0.name == mode }) {
+            request.mode = nil
+        }
+        if let parent = request.parent, !worktrees.contains(parent) {
+            request.parent = nil
+        }
+    }
+
+    // MARK: Editing the request
+
+    private func requestChanged(from old: RunRequest) {
+        guard request != old else { return }
+        // A plan or result describes the request it was made from, so an edit clears it.
+        if !isWorking, phase != .idle {
+            phase = .idle
+            step = nil
+            state = nil
+            warnings = []
+            finalJSON = nil
+        }
+        if request.project != old.project {
+            preferences.lastProject = request.project
+            Task { await loadProjectData() }
+        }
+        if request.prompt != old.prompt || request.issue != old.issue {
+            detectIssue()
+        }
+    }
+
+    /// Picks a mode, which clears the skill, because only one of them can start a run.
+    public func select(mode: String?) {
+        request.mode = mode
+        if mode != nil { request.skill = "" }
+    }
+
+    /// Sets the skill, which clears the mode.
+    public func set(skill: String) {
+        request.skill = skill
+        if !skill.trimmed.isEmpty { request.mode = nil }
+    }
+
+    /// Clears the prompt and the options that belong to one piece of work. The project, the mode
+    /// and the model stay, because the next prompt usually wants them too.
+    public func newPrompt() {
+        guard !isWorking else { return }
+        request.prompt = ""
+        request.issue = ""
+        request.branch = ""
+    }
+
+    /// Asks the bridge for the issue reference in the prompt, shortly after typing stops.
+    private func detectIssue() {
+        issueTask?.cancel()
+        guard let bridge else { return }
+        let prompt = request.prompt
+        let issue = request.issue.trimmed
+        if prompt.trimmed.isEmpty && issue.isEmpty {
+            detected = nil
+            issueProblem = nil
+            return
+        }
+        let folder = neutralFolder
+        issueTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            do {
+                let arguments = issue.isEmpty ? [] : ["--issue", issue]
+                let reply = try await bridge.query("issue", arguments: arguments, input: prompt, directory: folder)
+                guard !Task.isCancelled, case .issue(let reference) = reply.event else { return }
+                self?.detected = reference
+                self?.issueProblem = nil
+            } catch let failure as BridgeFailure {
+                guard !Task.isCancelled else { return }
+                self?.detected = nil
+                self?.issueProblem = failure.message
+            } catch {}
+        }
+    }
+
+    // MARK: Runs
+
+    public func dryRun() {
+        begin(.plan)
+    }
+
+    public func run() {
+        begin(.run)
+    }
+
+    private func begin(_ kind: Kind) {
+        guard canStart, let bridge else { return }
+        phase = .working(kind)
+        step = nil
+        state = nil
+        warnings = []
+        finalJSON = nil
+        if page == .prompts { page = .plan }
+        let command = kind == .plan ? "plan" : "run"
+        do {
+            let process = try bridge.start(
+                command, arguments: request.arguments, input: request.prompt,
+                directory: request.directory ?? neutralFolder)
+            self.process = process
+            runTask = Task { [weak self] in
+                do {
+                    for try await line in process.lines {
+                        self?.handle(line, kind: kind)
+                    }
+                } catch {
+                    self?.fail(with: error, kind: kind)
+                }
+                self?.process = nil
+            }
+        } catch {
+            fail(with: error, kind: kind)
+        }
+    }
+
+    private func handle(_ line: BridgeLine, kind: Kind) {
+        switch line.event {
+        case .step(let step, let state):
+            self.step = step
+            if let state { self.state = state }
+        case .warning(let message):
+            warnings.append(message)
+        case .plan(let plan):
+            finalJSON = line.json
+            phase = .planned(plan)
+        case .result(let result):
+            finalJSON = line.json
+            phase = .done(result)
+            loadPromptFiles()
+        case .failure(let failure):
+            finalJSON = line.json
+            phase = .failed(failure, kind)
+        default:
+            break
+        }
+    }
+
+    private func fail(with error: Error, kind: Kind) {
+        // After the worktree step started, the bridge may already have asked Orca to create it.
+        let afterCreate = step.map { [.worktree, .setup, .launch].contains($0) } ?? false
+        phase = .failed(
+            BridgeFailure(
+                code: "bridge_failed", message: error.localizedDescription, worktree: state?.worktree,
+                step: step, exit: afterCreate ? 1 : 2),
+            kind)
+    }
+
+    /// Stops the plan or run between two steps. The error that follows says what exists.
+    public func stop() {
+        process?.stop()
+    }
+
+    /// Waits for the plan or run that's in flight. The tests use it.
+    public func waitForRun() async {
+        await runTask?.value
+    }
+
+    // MARK: Earlier prompts
+
+    public func loadPromptFiles() {
+        guard let folder = doctor?.promptDir else { return }
+        promptFiles = PromptFile.load(from: URL(fileURLWithPath: folder))
+    }
+
+    /// Puts an earlier prompt back in the editor, with the mode or skill it started with.
+    public func use(_ file: PromptFile) {
+        guard !isWorking else { return }
+        let parts = file.parts
+        var request = self.request
+        request.prompt = parts.prompt
+        request.issue = ""
+        request.branch = ""
+        if let skill = parts.skill {
+            if let mode = modes.first(where: { $0.skill == skill }) {
+                request.mode = mode.name
+                request.skill = ""
+            } else {
+                request.mode = nil
+                request.skill = skill
+            }
+        } else {
+            request.mode = nil
+            request.skill = ""
+        }
+        self.request = request
+        page = .plan
+    }
+
+    // MARK: Settings
+
+    /// The environment the bridge runs in: your shell's, with the settings on top.
+    private var environment: [String: String] {
+        var environment = shellEnvironment
+        for (name, value) in settings where !value.trimmed.isEmpty {
+            environment[name] = value.trimmed
+        }
+        return environment
+    }
+
+    public func setting(_ setting: EnvironmentSetting) -> String {
+        settings[setting.name] ?? ""
+    }
+
+    /// The value your shell gives a variable, which applies when the setting is empty.
+    public func inherited(_ setting: EnvironmentSetting) -> String? {
+        shellEnvironment[setting.name]?.nonEmpty
+    }
+
+    /// Changes a setting. The lists are loaded again shortly after the last change, because a
+    /// different config home or default project changes what they hold.
+    public func set(_ setting: EnvironmentSetting, to value: String) {
+        if value.isEmpty {
+            settings.removeValue(forKey: setting.name)
+        } else {
+            settings[setting.name] = value
+        }
+        preferences.environment = settings
+        bridge?.environment = environment
+        settingsTask?.cancel()
+        settingsTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            await self?.refresh()
+        }
+    }
+
+    /// A folder that's in no project, for commands whose answer shouldn't depend on where the
+    /// app happens to run. A run that nests under a parent runs in the parent instead.
+    private var neutralFolder: URL {
+        URL(fileURLWithPath: "/")
+    }
+}
+
+/// What the screen's rows show.
+public struct Readout: Equatable {
+    public var project: String?
+    public var repo: String?
+    public var mode: String?
+    public var skill: String?
+    public var issue: String?
+    public var link: IssueLink?
+    public var branch: String?
+    public var session: String?
+    public var promptFile: String?
+    public var worktree: String?
+    public var terminal: String?
+
+    /// Takes what a running plan has worked out so far. A value it hasn't reached yet keeps what
+    /// the controls say.
+    mutating func merge(_ state: RunState) {
+        project = state.project ?? project
+        repo = state.repo ?? repo
+        mode = state.mode ?? mode
+        skill = state.skill ?? skill
+        issue = state.issue ?? issue
+        link = state.link ?? link
+        branch = state.branch ?? branch
+        session = state.session ?? session
+        promptFile = state.promptFile ?? promptFile
+        worktree = state.worktree?.path ?? worktree
+    }
+}
+
+extension Step {
+    /// What's happening during the step, for the status line.
+    var activity: String {
+        switch self {
+        case .dependencies: "checking the tools and orca"
+        case .project: "finding the project"
+        case .mode: "loading the modes"
+        case .issue: "looking for an issue"
+        case .names: "haiku is naming the branch"
+        case .worktree: "orca is creating the worktree"
+        case .setup: "waiting for orca to set it up"
+        case .launch: "starting claude"
+        }
+    }
+}
+
+extension String {
+    var trimmed: String {
+        trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    var nonEmpty: String? {
+        isEmpty ? nil : self
+    }
+
+    var droppingSlash: String {
+        hasPrefix("/") ? String(dropFirst()) : self
+    }
+}
