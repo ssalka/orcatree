@@ -31,7 +31,7 @@ let link = IssueLink(flag: "--linear-issue", value: "ENG-812")
 func base() -> AppModel.Preview {
     var preview = AppModel.Preview()
     preview.doctor = Doctor(
-        version: "0.2.0",
+        version: "0.2.1",
         dependencies: [
             Dependency(name: "orca", path: "/opt/homebrew/bin/orca"),
             Dependency(name: "claude", path: "\(home)/.local/bin/claude"),
@@ -69,7 +69,7 @@ func base() -> AppModel.Preview {
 func typed() -> AppModel.Preview {
     var preview = base()
     preview.request.prompt = prompt
-    preview.request.mode = "grill"
+    preview.request.start = .mode("grill")
     preview.detected = IssueReference(issue: "ENG-812", link: link)
     return preview
 }
@@ -102,6 +102,11 @@ var states: [(name: String, preview: AppModel.Preview)] = []
 states.append(("empty", base()))
 states.append(("typed", typed()))
 
+// The other key takes a skill you haven't made a mode for.
+var other = typed()
+other.request.start = .skill("brainstorming")
+states.append(("other", other))
+
 var working = typed()
 working.phase = .working(.run)
 working.step = .names
@@ -121,7 +126,8 @@ command.request.background = true
 command.page = .cli
 states.append(("command", command))
 
-var done = typed()
+// After a run, the controls start over for the next prompt. Only the project stays.
+var done = base()
 done.phase = .done(
     RunResult(
         project: "pied-piper", mode: "grill", skill: "grill-me", issue: "ENG-812",

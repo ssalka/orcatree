@@ -111,12 +111,13 @@ its tooltip names the flag.
 
 | Control                            | On the command line                                         |
 | ---------------------------------- | ----------------------------------------------------------- |
-| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree` |
 | project                            | `--project`. The window opens on the project you used last, then on `ORCATREE_DEFAULT_PROJECT` |
+| mode keys                          | `--<mode>`, and `other` is `--skill`, for a skill you haven't made a mode for. A second click turns a key off, and with no key on, the prompt goes in as it is |
+| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree` |
+| model, effort                      | The flags of the same names                                 |
 | parent                             | `--child`, nested under the worktree you pick               |
-| mode keys, skill                   | `--<mode>` and `--skill`. Picking one clears the other, because only one can start a run |
-| issue, branch, base, model, effort | The flags of the same names                                 |
-| background                         | `--bg`                                                      |
+| issue, branch, base                | The flags of the same names                                 |
+| run in background                  | `--bg`                                                      |
 
 **The right side is a screen with four pages.**
 
@@ -129,6 +130,7 @@ its tooltip names the flag.
   calls a run would make.
 - **prompts** lists the prompt files that earlier runs left behind. Picking one puts its prompt
   and its mode back in the editor, and each row can copy the command that restarts its session.
+  When no mode starts the prompt's skill, `other` takes it.
 
 `dry run` (⌘D) is `--dry-run`, and `run` (⌘↩) creates the worktree and starts Claude. While
 either is going, `stop` (⌘.) ends it between two steps, and the screen then says whether a
@@ -136,6 +138,9 @@ worktree already exists. When a run fails, the screen shows the error, and the c
 is about gets a red outline. When it fails after the worktree was created, the screen also offers
 the command that starts Claude there by hand. Quitting the app doesn't stop a run that's going:
 it finishes on its own.
+
+Once a run has started Claude, the controls start over for the next prompt, and only the project
+stays. The screen keeps the run's result until you change something.
 
 Settings (⌘,) has the [environment variables](#environment), where each tool was found, and the
 modes of the selected project with the file each one comes from, which is what `--help` lists.

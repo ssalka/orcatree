@@ -66,6 +66,8 @@ public final class AppModel {
     public internal(set) var warnings: [String] = []
     /// The last line of the plan or run, as the bridge printed it.
     public internal(set) var finalJSON: String?
+    /// The request the last plan or run started from.
+    var startedRequest: RunRequest?
     public var page: Page = .plan
     /// The prompt files earlier runs left behind, newest first.
     public internal(set) var promptFiles: [PromptFile] = []
@@ -123,6 +125,12 @@ public final class AppModel {
         guard let project = selectedProject else { return "pick a project" }
         if project.path == nil { return "\(project.name) has no checkout on this machine" }
         if request.prompt.trimmed.isEmpty { return "write a prompt" }
+        if let skill = request.skill, skill.trimmed.droppingSlash.isEmpty { return "type a skill for other" }
+        // Claude only runs the slash command the prompt starts with. A mode's skill would go in
+        // front, and the prompt's own command would never run.
+        if request.start != nil, let leading = request.prompt.trimmed.leadingSkill {
+            return "the prompt already starts with /\(leading.skill). turn the mode off"
+        }
         return nil
     }
 
@@ -135,7 +143,7 @@ public final class AppModel {
     public var readout: Readout {
         var readout = Readout(
             project: selectedProject?.name, repo: selectedProject?.path, mode: request.mode,
-            skill: selectedMode?.skill ?? request.skill.trimmed.droppingSlash.nonEmpty,
+            skill: selectedMode?.skill ?? request.skill?.trimmed.droppingSlash.nonEmpty,
             issue: detected?.issue, link: detected?.link, branch: request.branch.trimmed.nonEmpty)
         switch phase {
         case .idle:
@@ -239,10 +247,15 @@ public final class AppModel {
         }
     }
 
-    /// The request as an `orcatree` command.
+    /// The request as an `orcatree` command. While a run's result is on the screen, that's the
+    /// request the run started from, because the controls have already started over.
     public var commandLine: String {
+        var request = request
+        if case .done = phase, let startedRequest { request = startedRequest }
         var name: String?
-        if let project = selectedProject, projects.filter({ $0.name == project.name }).count == 1 {
+        if let project = projects.first(where: { $0.id == request.project }),
+            projects.filter({ $0.name == project.name }).count == 1
+        {
             name = project.name
         }
         return request.commandLine(projectName: name)
@@ -408,7 +421,7 @@ public final class AppModel {
         self.worktrees = worktrees
         // A mode or parent that the new project doesn't have can't stay selected.
         if let mode = request.mode, !modes.contains(where: { $0.name == mode }) {
-            request.mode = nil
+            request.start = nil
         }
         if let parent = request.parent, !worktrees.contains(parent) {
             request.parent = nil
@@ -436,16 +449,15 @@ public final class AppModel {
         }
     }
 
-    /// Picks a mode, which clears the skill, because only one of them can start a run.
-    public func select(mode: String?) {
-        request.mode = mode
-        if mode != nil { request.skill = "" }
+    /// Turns a mode's key on, or off when it's on already. Turning one on turns the others off,
+    /// because only one skill can start a run.
+    public func toggle(mode name: String) {
+        request.start = request.mode == name ? nil : .mode(name)
     }
 
-    /// Sets the skill, which clears the mode.
-    public func set(skill: String) {
-        request.skill = skill
-        if !skill.trimmed.isEmpty { request.mode = nil }
+    /// Turns on the other key, which takes a skill you haven't made a mode for, or turns it off.
+    public func toggleOther() {
+        request.start = request.skill != nil ? nil : .skill("")
     }
 
     /// Clears the prompt and the options that belong to one piece of work. The project, the mode
@@ -503,6 +515,7 @@ public final class AppModel {
         state = nil
         warnings = []
         finalJSON = nil
+        startedRequest = request
         if page == .prompts { page = .plan }
         let command = kind == .plan ? "plan" : "run"
         do {
@@ -537,6 +550,12 @@ public final class AppModel {
             phase = .planned(plan)
         case .result(let result):
             finalJSON = line.json
+            // Claude is at work in the new worktree, so the controls start over for the next
+            // prompt, in the same project. This comes before the phase changes, because an edit
+            // after a run would otherwise clear the result off the screen.
+            var next = RunRequest()
+            next.project = request.project
+            request = next
             phase = .done(result)
             loadPromptFiles()
         case .failure(let failure):
@@ -574,7 +593,8 @@ public final class AppModel {
         promptFiles = PromptFile.load(from: URL(fileURLWithPath: folder))
     }
 
-    /// Puts an earlier prompt back in the editor, with the mode or skill it started with.
+    /// Puts an earlier prompt back in the editor, with the mode it started with. When no mode
+    /// starts its skill, the other key takes the skill.
     public func use(_ file: PromptFile) {
         guard !isWorking else { return }
         let parts = file.parts
@@ -582,17 +602,8 @@ public final class AppModel {
         request.prompt = parts.prompt
         request.issue = ""
         request.branch = ""
-        if let skill = parts.skill {
-            if let mode = modes.first(where: { $0.skill == skill }) {
-                request.mode = mode.name
-                request.skill = ""
-            } else {
-                request.mode = nil
-                request.skill = skill
-            }
-        } else {
-            request.mode = nil
-            request.skill = ""
+        request.start = parts.skill.map { skill in
+            modes.first { $0.skill == skill }.map { .mode($0.name) } ?? .skill(skill)
         }
         self.request = request
         page = .plan
