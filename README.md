@@ -130,8 +130,9 @@ its tooltip names the flag.
 - **prompts** lists the prompt files that earlier runs left behind. Picking one puts its prompt
   and its mode back in the editor, and each row can copy the command that restarts its session.
 
-`dry run` (⌘D) is `--dry-run`, and `run` (⌘↩) creates the worktree and starts Claude. While
-either is going, `stop` (⌘.) ends it between two steps, and the screen then says whether a
+`dry run` (⌘D) is `--dry-run`, and `run` (⌘↩) creates the worktree and starts Claude. Once a
+run has started Claude, the controls start over for the next prompt, and only the project stays.
+The screen keeps the run's result until you change something. While either is going, `stop` (⌘.) ends it between two steps, and the screen then says whether a
 worktree already exists. When a run fails, the screen shows the error, and the control the error
 is about gets a red outline. When it fails after the worktree was created, the screen also offers
 the command that starts Claude there by hand. Quitting the app doesn't stop a run that's going:

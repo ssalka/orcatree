@@ -66,6 +66,8 @@ public final class AppModel {
     public internal(set) var warnings: [String] = []
     /// The last line of the plan or run, as the bridge printed it.
     public internal(set) var finalJSON: String?
+    /// The request the last plan or run started from.
+    var startedRequest: RunRequest?
     public var page: Page = .plan
     /// The prompt files earlier runs left behind, newest first.
     public internal(set) var promptFiles: [PromptFile] = []
@@ -239,10 +241,15 @@ public final class AppModel {
         }
     }
 
-    /// The request as an `orcatree` command.
+    /// The request as an `orcatree` command. While a run's result is on the screen, that's the
+    /// request the run started from, because the controls have already started over.
     public var commandLine: String {
+        var request = request
+        if case .done = phase, let startedRequest { request = startedRequest }
         var name: String?
-        if let project = selectedProject, projects.filter({ $0.name == project.name }).count == 1 {
+        if let project = projects.first(where: { $0.id == request.project }),
+            projects.filter({ $0.name == project.name }).count == 1
+        {
             name = project.name
         }
         return request.commandLine(projectName: name)
@@ -503,6 +510,7 @@ public final class AppModel {
         state = nil
         warnings = []
         finalJSON = nil
+        startedRequest = request
         if page == .prompts { page = .plan }
         let command = kind == .plan ? "plan" : "run"
         do {
@@ -537,6 +545,12 @@ public final class AppModel {
             phase = .planned(plan)
         case .result(let result):
             finalJSON = line.json
+            // Claude is at work in the new worktree, so the controls start over for the next
+            // prompt, in the same project. This comes before the phase changes, because an edit
+            // after a run would otherwise clear the result off the screen.
+            var next = RunRequest()
+            next.project = request.project
+            request = next
             phase = .done(result)
             loadPromptFiles()
         case .failure(let failure):

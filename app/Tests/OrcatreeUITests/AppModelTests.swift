@@ -142,6 +142,46 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.promptFiles.first?.text, "/grill-me Rework the score panel (ENG-812)")
     }
 
+    func testAfterARunTheControlsStartOverInTheSameProject() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        await wait(for: "the worktrees") { model.worktrees.count == 2 }
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        model.select(mode: "grill")
+        model.request.parent = model.worktrees[0]
+        model.request.branch = "gilfoyle/panel"
+        model.request.model = "sonnet"
+        model.request.background = true
+
+        model.run()
+        await model.waitForRun()
+
+        guard case .done = model.phase else { return XCTFail("\(model.phase)") }
+        var expected = RunRequest()
+        expected.project = "github:pied-piper/pied-piper"
+        XCTAssertEqual(model.request, expected)
+        // The result stays on the screen, and so does the command it came from, until the next edit.
+        XCTAssertEqual(model.readout.session?.hasPrefix("grill-"), true)
+        XCTAssertTrue(model.commandLine.contains("--grill --branch gilfoyle/panel --model sonnet --bg --child"))
+
+        model.request.prompt = "Next"
+        XCTAssertEqual(model.phase, .idle)
+        XCTAssertFalse(model.commandLine.contains("--grill"))
+    }
+
+    func testAFailedRunKeepsTheControls() async {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.request.base = "nonesuch"
+
+        model.run()
+        await model.waitForRun()
+
+        XCTAssertEqual(model.request.prompt, "Fix it")
+        XCTAssertEqual(model.request.base, "nonesuch")
+    }
+
     func testAParentNestsTheWorktreeUnderIt() async throws {
         let model = await startedModel()
         model.request.project = "github:pied-piper/pied-piper"

@@ -114,17 +114,17 @@ private struct PlanPage: View {
     @ViewBuilder private var worktreeKeys: some View {
         switch model.phase {
         case .done(let result):
-            keys(worktree: result.worktree.path, command: nil, offersNewPrompt: true)
+            keys(worktree: result.worktree.path, command: nil)
         case .failed(let failure, _):
             if let worktree = failure.worktree {
-                keys(worktree: worktree.path, command: failure.command, offersNewPrompt: false)
+                keys(worktree: worktree.path, command: failure.command)
             }
         default:
             EmptyView()
         }
     }
 
-    private func keys(worktree: String, command: String?, offersNewPrompt: Bool) -> some View {
+    private func keys(worktree: String, command: String?) -> some View {
         FlowLayout(spacing: 6) {
             if let command {
                 ScreenKey("copy claude command") {
@@ -137,11 +137,6 @@ private struct PlanPage: View {
             }
             ScreenKey("copy path") {
                 Pasteboard.copy(worktree)
-            }
-            if offersNewPrompt {
-                ScreenKey("new prompt") {
-                    model.newPrompt()
-                }
             }
         }
         .padding(.top, 2)

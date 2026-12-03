@@ -121,7 +121,8 @@ command.request.background = true
 command.page = .cli
 states.append(("command", command))
 
-var done = typed()
+// After a run, the controls start over for the next prompt. Only the project stays.
+var done = base()
 done.phase = .done(
     RunResult(
         project: "pied-piper", mode: "grill", skill: "grill-me", issue: "ENG-812",
