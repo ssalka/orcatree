@@ -13,17 +13,6 @@ struct PromptEditor: View {
 
     var body: some View {
         PromptTextView(text: $text, focused: $focused)
-            .overlay(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text("what should claude do? an issue key or url in here links the worktree to it")
-                        .font(.custom("HelveticaNeue", fixedSize: 14))
-                        .foregroundStyle(Theme.inkFaint)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                }
-            }
             // While a run is going the prompt can't be edited, and it dims like the keys do.
             .opacity(isEnabled ? 1 : 0.45)
             .well(focused: focused && isEnabled, problem: problem)
