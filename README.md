@@ -111,12 +111,13 @@ its tooltip names the flag.
 
 | Control                            | On the command line                                         |
 | ---------------------------------- | ----------------------------------------------------------- |
-| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree` |
 | project                            | `--project`. The window opens on the project you used last, then on `ORCATREE_DEFAULT_PROJECT` |
-| parent                             | `--child`, nested under the worktree you pick               |
 | mode keys                          | `--<mode>`. For a skill you haven't made a mode for, start the prompt with its slash command |
-| issue, branch, base, model, effort | The flags of the same names                                 |
-| background                         | `--bg`                                                      |
+| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree` |
+| model, effort                      | The flags of the same names                                 |
+| parent                             | `--child`, nested under the worktree you pick               |
+| issue, branch, base                | The flags of the same names                                 |
+| run in background                  | `--bg`                                                      |
 
 **The right side is a screen with four pages.**
 

@@ -120,37 +120,38 @@ private struct ControlsColumn: View {
     @Bindable var model: AppModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            prompt
-            // Three equal columns. The project and the mode keys take two of them.
-            Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 16) {
-                GridRow {
-                    project.gridCellColumns(2)
-                    parent
-                }
-                GridRow {
-                    modeKeys.gridCellColumns(3)
-                }
-                GridRow {
-                    FieldBox(
-                        label: "issue", channel: .issue, text: $model.request.issue,
-                        placeholder: "from the prompt",
-                        problem: model.issueProblem != nil || model.problemField == .issue,
-                        help: model.issueProblem ?? "--issue: use this key instead of the one found in the prompt")
-                    FieldBox(
-                        label: "branch", channel: .names, text: $model.request.branch,
-                        placeholder: "named by haiku", problem: model.problemField == .branch,
-                        help: "--branch: use this branch name and skip haiku")
-                    FieldBox(
-                        label: "base", text: $model.request.base, placeholder: "the repo's default",
-                        problem: model.problemField == .base,
-                        help: "--base: the ref the worktree starts from")
-                }
-                GridRow {
-                    claudeModel
-                    effort
-                    background
-                }
+        // Three equal columns. The project and the mode, which most runs set, come before the
+        // prompt, with the mode keys across two columns. The rest of the options come after it.
+        Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 16) {
+            GridRow {
+                project
+                modeKeys.gridCellColumns(2)
+            }
+            GridRow {
+                prompt.gridCellColumns(3)
+            }
+            GridRow {
+                claudeModel
+                effort
+                parent
+            }
+            GridRow {
+                FieldBox(
+                    label: "issue", channel: .issue, text: $model.request.issue,
+                    placeholder: "from the prompt",
+                    problem: model.issueProblem != nil || model.problemField == .issue,
+                    help: model.issueProblem ?? "--issue: use this key instead of the one found in the prompt")
+                FieldBox(
+                    label: "branch", channel: .names, text: $model.request.branch,
+                    placeholder: "named by haiku", problem: model.problemField == .branch,
+                    help: "--branch: use this branch name and skip haiku")
+                FieldBox(
+                    label: "base", text: $model.request.base, placeholder: "the repo's default",
+                    problem: model.problemField == .base,
+                    help: "--base: the ref the worktree starts from")
+            }
+            GridRow {
+                background.gridCellColumns(3)
             }
         }
         .padding(20)
@@ -158,7 +159,7 @@ private struct ControlsColumn: View {
     }
 
     /// The label row is as tall as the screen's page keys across the rule, and as far from the
-    /// editor as they are from the screen. So the two big panes start on one line.
+    /// editor as they are from the screen.
     private var prompt: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 2) {
@@ -283,17 +284,14 @@ private struct ControlsColumn: View {
     }
 
     private var background: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            FieldLabel("background")
-            Toggle(isOn: $model.request.background) {
-                Text(model.request.background ? "orca stays where it is" : "orca switches to it")
-                    .font(.label(11))
-                    .foregroundStyle(Theme.ink)
-                    .lineLimit(1)
-            }
-            .toggleStyle(SwitchStyle())
-            .accessibilityLabel("background")
+        Toggle(isOn: $model.request.background) {
+            Text("run in background")
+                .font(.label(11))
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
         }
+        .toggleStyle(SwitchStyle())
+        .accessibilityLabel("run in background")
         .frame(maxWidth: .infinity, alignment: .leading)
         .help("--bg: don't switch Orca to the new worktree")
     }
