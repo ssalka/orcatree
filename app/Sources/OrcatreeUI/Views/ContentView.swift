@@ -152,9 +152,7 @@ private struct ControlsColumn: View {
                         help: "--base: the ref the worktree starts from")
                 }
                 GridRow {
-                    FieldBox(
-                        label: "model", text: $model.request.model, placeholder: "claude's default",
-                        help: "--model: the model for the Claude session")
+                    claudeModel
                     effort
                     background
                 }
@@ -261,6 +259,19 @@ private struct ControlsColumn: View {
         let source = mode.file == model.modeList?.userConfig
             ? "your config" : mode.replaces ? ".orcatree.yaml, replacing yours" : ".orcatree.yaml"
         return "--\(mode.name) starts the prompt with /\(mode.skill). From \(source)"
+    }
+
+    /// The names --model takes. A run without the flag uses opus, so that's what the control shows
+    /// until another is picked.
+    private var claudeModel: some View {
+        let picked = model.request.model.isEmpty ? "opus" : model.request.model
+        return PopupBox(
+            label: "model", value: picked,
+            items: ["fable", "opus", "sonnet"].map { PopupItem(id: $0, title: $0) },
+            selection: picked, help: "--model: Claude's model for the session, opus unless you pick another"
+        ) { name in
+            model.request.model = name
+        }
     }
 
     private var effort: some View {
