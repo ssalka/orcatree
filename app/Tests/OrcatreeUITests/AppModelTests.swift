@@ -80,11 +80,81 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.issueProblem)
     }
 
+    func testTheModeKeysTurnOnAndOffOneAtATime() async {
+        let model = await startedModel()
+        model.toggle(mode: "grill")
+        model.toggle(mode: "proto")
+        XCTAssertEqual(model.request.start, .mode("proto"))
+        XCTAssertEqual(model.readout.skill, "prototype")
+        model.toggle(mode: "proto")
+        XCTAssertNil(model.request.start)
+
+        model.toggleOther()
+        XCTAssertEqual(model.request.start, .skill(""))
+        model.request.start = .skill("/brainstorming")
+        XCTAssertEqual(model.readout.skill, "brainstorming")
+        model.toggle(mode: "grill")
+        XCTAssertEqual(model.request.start, .mode("grill"))
+        model.toggleOther()
+        model.toggleOther()
+        XCTAssertNil(model.request.start)
+    }
+
+    func testOtherNeedsASkill() async {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Cut onboarding"
+        model.toggleOther()
+        XCTAssertEqual(model.blocker, "type a skill for other")
+        model.request.start = .skill("brainstorming")
+        XCTAssertNil(model.blocker)
+    }
+
+    func testAPromptThatStartsWithASkillCantHaveAModeToo() async {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "/brainstorming Cut onboarding"
+        XCTAssertNil(model.blocker)
+        model.toggle(mode: "grill")
+        XCTAssertEqual(model.blocker, "the prompt already starts with /brainstorming. turn the mode off")
+        model.request.start = .skill("prototype")
+        XCTAssertNotNil(model.blocker)
+        // A path isn't a slash command.
+        model.request.prompt = "/etc/hosts is wrong"
+        XCTAssertNil(model.blocker)
+    }
+
+    func testOtherStartsTheRunWithItsSkill() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        model.request.start = .skill("/prototype")
+
+        model.dryRun()
+        await model.waitForRun()
+
+        guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertNil(plan.mode)
+        XCTAssertEqual(plan.skill, "prototype")
+        XCTAssertEqual(plan.session, "prototype-eng-812")
+        XCTAssertTrue(model.readoutText.contains("--skill /prototype"))
+
+        // A skill that isn't installed stops the run before anything is made, at the mode keys.
+        model.request.start = .skill("brainstorm")
+        model.run()
+        await model.waitForRun()
+
+        guard case .failed(let failure, _) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(failure.code, "skill_not_found")
+        XCTAssertEqual(model.problemField, .mode)
+        XCTAssertEqual(try world.orcaCalls("worktree create"), [])
+    }
+
     func testADryRunPlansAndCreatesNothing() async throws {
         let model = await startedModel()
         model.request.project = "github:pied-piper/pied-piper"
         model.request.prompt = "Rework the score panel (ENG-812)"
-        model.request.mode = "proto"
+        model.request.start = .mode("proto")
         XCTAssertTrue(model.canStart)
 
         model.dryRun()
@@ -112,7 +182,7 @@ final class AppModelTests: XCTestCase {
         let model = await startedModel()
         model.request.project = "github:pied-piper/pied-piper"
         model.request.prompt = "Rework the score panel (ENG-812)"
-        model.request.mode = "grill"
+        model.request.start = .mode("grill")
         model.request.background = true
 
         model.run()
@@ -136,7 +206,7 @@ final class AppModelTests: XCTestCase {
         model.request.project = "github:pied-piper/pied-piper"
         await wait(for: "the worktrees") { model.worktrees.count == 2 }
         model.request.prompt = "Rework the score panel (ENG-812)"
-        model.request.mode = "grill"
+        model.request.start = .mode("grill")
         model.request.parent = model.worktrees[0]
         model.request.branch = "gilfoyle/panel"
         model.request.model = "sonnet"
@@ -262,13 +332,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.request.mode, "proto")
         XCTAssertEqual(model.request.prompt, "Try drag-to-reorder")
 
-        // No mode starts /brainstorming, so it stays in the prompt.
+        // No mode starts /brainstorming, so the other key takes it.
         model.use(PromptFile(session: "x", url: url, modified: .now, text: "/brainstorming Cut onboarding"))
-        XCTAssertNil(model.request.mode)
-        XCTAssertEqual(model.request.prompt, "/brainstorming Cut onboarding")
+        XCTAssertEqual(model.request.start, .skill("brainstorming"))
+        XCTAssertEqual(model.request.prompt, "Cut onboarding")
 
         model.use(PromptFile(session: "lead-x", url: url, modified: .now, text: "Add a dark mode toggle"))
-        XCTAssertNil(model.request.mode)
+        XCTAssertNil(model.request.start)
         XCTAssertEqual(model.request.prompt, "Add a dark mode toggle")
     }
 

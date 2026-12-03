@@ -5,8 +5,8 @@ public struct RunRequest: Equatable, Sendable {
     public var prompt = ""
     /// The project's id. The command line also takes a name, but an id can't be ambiguous.
     public var project: String?
-    /// A mode's name.
-    public var mode: String?
+    /// What starts the prompt with a skill. Nil sends the prompt as it is.
+    public var start: Start?
     public var issue = ""
     public var branch = ""
     public var base = ""
@@ -19,6 +19,27 @@ public struct RunRequest: Equatable, Sendable {
 
     public init() {}
 
+    /// What can start the prompt with a skill. The command line takes a mode's flag or --skill,
+    /// but not both, because only one slash command can start the prompt.
+    public enum Start: Equatable, Sendable {
+        /// A mode, by name.
+        case mode(String)
+        /// --skill: a skill you haven't made a mode for, as it's typed.
+        case skill(String)
+    }
+
+    /// The mode's name, when a mode starts the prompt.
+    public var mode: String? {
+        if case .mode(let name) = start { return name }
+        return nil
+    }
+
+    /// The skill --skill starts the prompt with, as it's typed.
+    public var skill: String? {
+        if case .skill(let name) = start { return name }
+        return nil
+    }
+
     /// The options as command line arguments, without the prompt, which goes on stdin.
     public var arguments: [String] {
         arguments(project: project)
@@ -29,8 +50,13 @@ public struct RunRequest: Equatable, Sendable {
         if let project {
             arguments += ["--project", project]
         }
-        if let mode {
-            arguments.append("--\(mode)")
+        switch start {
+        case .mode(let name):
+            arguments.append("--\(name)")
+        case .skill(let name) where !name.trimmed.isEmpty:
+            arguments += ["--skill", name.trimmed]
+        default:
+            break
         }
         for (flag, value) in [
             ("--issue", issue), ("--branch", branch), ("--base", base), ("--model", model),
@@ -87,6 +113,15 @@ public func shellWords(_ words: [String]) -> String {
 }
 
 extension String {
+    /// The skill the text starts with as a slash command, and the text after it. The library's
+    /// write_prompt_file puts a mode's skill in front of the prompt the same way.
+    public var leadingSkill: (skill: String, rest: String)? {
+        let pattern = #/^/([A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?)(?:\s(.*))?$/#
+            .dotMatchesNewlines()
+        guard let match = wholeMatch(of: pattern) else { return nil }
+        return (String(match.1), match.2.map(String.init) ?? "")
+    }
+
     var trimmed: String {
         trimmingCharacters(in: .whitespacesAndNewlines)
     }

@@ -10,7 +10,7 @@ final class RequestTests: XCTestCase {
         var request = RunRequest()
         request.prompt = "Fix it"
         request.project = "github:pied-piper/pied-piper"
-        request.mode = "grill"
+        request.start = .mode("grill")
         request.issue = " ENG-812 "
         request.branch = "gilfoyle/panel"
         request.base = "main"
@@ -27,10 +27,19 @@ final class RequestTests: XCTestCase {
         XCTAssertEqual(request.directory?.path, "/w")
     }
 
+    func testASkillIsPassedWithSkillOnceItsTyped() {
+        var request = RunRequest()
+        request.start = .skill(" ")
+        XCTAssertEqual(request.arguments, [])
+        request.start = .skill(" brainstorming ")
+        XCTAssertEqual(request.arguments, ["--skill", "brainstorming"])
+        XCTAssertNil(request.mode)
+    }
+
     func testTheCommandLineQuotesWhatAShellWouldSplit() {
         var request = RunRequest()
         request.project = "github:pied-piper/pied-piper"
-        request.mode = "grill"
+        request.start = .mode("grill")
         request.prompt = "Don't break the Weissman score (ENG-812)"
         XCTAssertEqual(
             request.commandLine(projectName: "pied-piper"),

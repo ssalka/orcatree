@@ -21,12 +21,8 @@ public struct PromptFile: Identifiable, Hashable, Sendable {
     /// The skill the prompt starts with, and the prompt after it. This reads back what the
     /// library's write_prompt_file wrote.
     public var parts: (skill: String?, prompt: String) {
-        let pattern = #/^/([A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?) (.*)$/#
-            .dotMatchesNewlines()
-        if let match = text.wholeMatch(of: pattern) {
-            return (String(match.1), String(match.2))
-        }
-        return (nil, text)
+        guard let leading = text.leadingSkill else { return (nil, text) }
+        return (leading.skill, leading.rest)
     }
 
     /// The command that starts the session again, as the library's launch runs it.

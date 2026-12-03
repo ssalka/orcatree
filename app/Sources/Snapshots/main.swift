@@ -69,7 +69,7 @@ func base() -> AppModel.Preview {
 func typed() -> AppModel.Preview {
     var preview = base()
     preview.request.prompt = prompt
-    preview.request.mode = "grill"
+    preview.request.start = .mode("grill")
     preview.detected = IssueReference(issue: "ENG-812", link: link)
     return preview
 }
@@ -101,6 +101,11 @@ var states: [(name: String, preview: AppModel.Preview)] = []
 
 states.append(("empty", base()))
 states.append(("typed", typed()))
+
+// The other key takes a skill you haven't made a mode for.
+var other = typed()
+other.request.start = .skill("brainstorming")
+states.append(("other", other))
 
 var working = typed()
 working.phase = .working(.run)

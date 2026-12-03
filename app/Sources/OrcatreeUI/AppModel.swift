@@ -125,6 +125,12 @@ public final class AppModel {
         guard let project = selectedProject else { return "pick a project" }
         if project.path == nil { return "\(project.name) has no checkout on this machine" }
         if request.prompt.trimmed.isEmpty { return "write a prompt" }
+        if let skill = request.skill, skill.trimmed.droppingSlash.isEmpty { return "type a skill for other" }
+        // Claude only runs the slash command the prompt starts with. A mode's skill would go in
+        // front, and the prompt's own command would never run.
+        if request.start != nil, let leading = request.prompt.trimmed.leadingSkill {
+            return "the prompt already starts with /\(leading.skill). turn the mode off"
+        }
         return nil
     }
 
@@ -137,8 +143,8 @@ public final class AppModel {
     public var readout: Readout {
         var readout = Readout(
             project: selectedProject?.name, repo: selectedProject?.path, mode: request.mode,
-            skill: selectedMode?.skill, issue: detected?.issue, link: detected?.link,
-            branch: request.branch.trimmed.nonEmpty)
+            skill: selectedMode?.skill ?? request.skill?.trimmed.droppingSlash.nonEmpty,
+            issue: detected?.issue, link: detected?.link, branch: request.branch.trimmed.nonEmpty)
         switch phase {
         case .idle:
             break
@@ -231,7 +237,7 @@ public final class AppModel {
         case "usage":
             for (flag, field) in [
                 ("--branch", Field.branch), ("--issue", .issue), ("--child", .parent),
-                ("no prompt", .prompt),
+                ("--skill", .mode), ("no prompt", .prompt),
             ] where failure.message.contains(flag) {
                 return field
             }
@@ -287,6 +293,8 @@ public final class AppModel {
         }
         if let mode = readout.mode {
             rows.append(("mode", "--\(mode)" + (readout.skill.map { " (/\($0))" } ?? "")))
+        } else if let skill = readout.skill {
+            rows.append(("mode", "--skill /\(skill)"))
         } else {
             rows.append(("mode", "none"))
         }
@@ -413,7 +421,7 @@ public final class AppModel {
         self.worktrees = worktrees
         // A mode or parent that the new project doesn't have can't stay selected.
         if let mode = request.mode, !modes.contains(where: { $0.name == mode }) {
-            request.mode = nil
+            request.start = nil
         }
         if let parent = request.parent, !worktrees.contains(parent) {
             request.parent = nil
@@ -439,6 +447,17 @@ public final class AppModel {
         if request.prompt != old.prompt || request.issue != old.issue {
             detectIssue()
         }
+    }
+
+    /// Turns a mode's key on, or off when it's on already. Turning one on turns the others off,
+    /// because only one skill can start a run.
+    public func toggle(mode name: String) {
+        request.start = request.mode == name ? nil : .mode(name)
+    }
+
+    /// Turns on the other key, which takes a skill you haven't made a mode for, or turns it off.
+    public func toggleOther() {
+        request.start = request.skill != nil ? nil : .skill("")
     }
 
     /// Clears the prompt and the options that belong to one piece of work. The project, the mode
@@ -574,20 +593,17 @@ public final class AppModel {
         promptFiles = PromptFile.load(from: URL(fileURLWithPath: folder))
     }
 
-    /// Puts an earlier prompt back in the editor, with the mode it started with. A skill that no
-    /// mode starts stays at the start of the prompt, where it does the same thing.
+    /// Puts an earlier prompt back in the editor, with the mode it started with. When no mode
+    /// starts its skill, the other key takes the skill.
     public func use(_ file: PromptFile) {
         guard !isWorking else { return }
         let parts = file.parts
         var request = self.request
+        request.prompt = parts.prompt
         request.issue = ""
         request.branch = ""
-        if let skill = parts.skill, let mode = modes.first(where: { $0.skill == skill }) {
-            request.mode = mode.name
-            request.prompt = parts.prompt
-        } else {
-            request.mode = nil
-            request.prompt = file.text
+        request.start = parts.skill.map { skill in
+            modes.first { $0.skill == skill }.map { .mode($0.name) } ?? .skill(skill)
         }
         self.request = request
         page = .plan
@@ -691,5 +707,9 @@ extension String {
 
     var nonEmpty: String? {
         isEmpty ? nil : self
+    }
+
+    var droppingSlash: String {
+        hasPrefix("/") ? String(dropFirst()) : self
     }
 }

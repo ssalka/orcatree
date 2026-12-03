@@ -112,7 +112,7 @@ its tooltip names the flag.
 | Control                            | On the command line                                         |
 | ---------------------------------- | ----------------------------------------------------------- |
 | project                            | `--project`. The window opens on the project you used last, then on `ORCATREE_DEFAULT_PROJECT` |
-| mode keys                          | `--<mode>`. For a skill you haven't made a mode for, start the prompt with its slash command |
+| mode keys                          | `--<mode>`, and `other` is `--skill`, for a skill you haven't made a mode for. A second click turns a key off, and with no key on, the prompt goes in as it is |
 | prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree` |
 | model, effort                      | The flags of the same names                                 |
 | parent                             | `--child`, nested under the worktree you pick               |
@@ -130,7 +130,7 @@ its tooltip names the flag.
   calls a run would make.
 - **prompts** lists the prompt files that earlier runs left behind. Picking one puts its prompt
   and its mode back in the editor, and each row can copy the command that restarts its session.
-  When no mode starts the prompt's skill, the slash command stays at the start of the prompt.
+  When no mode starts the prompt's skill, `other` takes it.
 
 `dry run` (⌘D) is `--dry-run`, and `run` (⌘↩) creates the worktree and starts Claude. While
 either is going, `stop` (⌘.) ends it between two steps, and the screen then says whether a

@@ -231,24 +231,40 @@ private struct ControlsColumn: View {
                         .help(model.notices.joined(separator: "\n"))
                 }
             }
+            // Each key turns on and off. With none on, the prompt goes in as it is.
             FlowLayout(spacing: 6) {
-                Button("none") {
-                    model.request.mode = nil
-                }
-                .buttonStyle(KeyStyle(kind: model.request.mode == nil ? .selected : .plain, height: 28))
-                .help("No mode: the prompt goes in as it is")
                 ForEach(model.modes) { mode in
-                    Button(mode.name) {
-                        model.request.mode = mode.name
+                    modeKey(mode.name, isOn: model.request.mode == mode.name, help: help(for: mode)) {
+                        model.toggle(mode: mode.name)
                     }
-                    .buttonStyle(
-                        KeyStyle(kind: model.request.mode == mode.name ? .selected : .plain, height: 28))
-                    .help(help(for: mode))
-                    .accessibilityAddTraits(model.request.mode == mode.name ? .isSelected : [])
+                }
+                modeKey(
+                    "other", isOn: model.request.skill != nil,
+                    help: "--skill: start the prompt with a skill you haven't made a mode for"
+                ) {
+                    model.toggleOther()
+                }
+                if model.request.skill != nil {
+                    WellTextField(
+                        label: "skill",
+                        text: Binding(
+                            get: { model.request.skill ?? "" }, set: { model.request.start = .skill($0) }),
+                        placeholder: "the skill's name", problem: model.problemField == .mode,
+                        focusesOnAppear: true
+                    )
+                    .frame(width: 180)
+                    .help("--skill: the skill to start the prompt with")
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func modeKey(_ title: String, isOn: Bool, help: String, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .buttonStyle(KeyStyle(kind: isOn ? .selected : .plain, height: 28))
+            .help(help)
+            .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private func help(for mode: Mode) -> String {

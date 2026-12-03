@@ -181,6 +181,8 @@ struct WellTextField: View {
     @Binding var text: String
     let placeholder: String
     var problem = false
+    /// Puts the cursor in the field when it appears, for a field that a key brings up.
+    var focusesOnAppear = false
 
     @Environment(\.isEnabled) private var isEnabled
     @FocusState private var focused: Bool
@@ -204,6 +206,7 @@ struct WellTextField: View {
                 .focused($focused)
                 .accessibilityLabel(label)
                 .accessibilityHint(placeholder)
+                .onAppear { if focusesOnAppear { focused = true } }
         }
         .padding(.horizontal, 9)
         .frame(height: 28)

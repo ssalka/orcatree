@@ -17,6 +17,7 @@ final class PromptFileTests: XCTestCase {
         XCTAssertNil(entry("Add a dark mode toggle").parts.skill)
         XCTAssertEqual(entry("see /etc/hosts first").parts.prompt, "see /etc/hosts first")
         XCTAssertNil(entry("/ not a skill").parts.skill)
+        XCTAssertNil(entry("/etc/hosts is wrong").parts.skill)
     }
 
     func testTheRestartCommandIsTheOneTheLibraryLaunches() {
