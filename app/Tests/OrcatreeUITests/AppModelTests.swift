@@ -191,7 +191,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(try haikuCalls(), 0)
         XCTAssertEqual(model.readout.branch, "gilfoyle/fix")
 
-        // Clearing the branch hands the name back to haiku.
+        // When the branch is cleared, haiku names the prompt again.
         model.request.branch = ""
         await wait(for: "the name") { model.namedSlug?.slug == "weissman-score-panel" }
         XCTAssertEqual(model.readout.branch, "weissman-score-panel")

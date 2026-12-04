@@ -130,7 +130,8 @@ public final class AppModel {
         }
         guard let project = selectedProject else { return "pick a project" }
         if project.path == nil { return "\(project.name) has no checkout on this machine" }
-        // An issue on its own is enough: the run tells Claude it has been assigned the issue.
+        // When there's no prompt, an issue is enough, because the run tells Claude it has been
+        // assigned the issue.
         if request.prompt.trimmed.isEmpty && request.issue.trimmed.isEmpty {
             return "write a prompt or name an issue"
         }
@@ -474,7 +475,8 @@ public final class AppModel {
         if request.prompt != old.prompt || request.issue != old.issue {
             detectIssue()
         }
-        // The issue counts too, because its key is the one taken out of haiku's slug.
+        // When the issue changes, the prompt is named again, because the issue's key is the one
+        // taken out of haiku's slug.
         if request.prompt != old.prompt || request.project != old.project
             || request.issue.trimmed != old.issue.trimmed
             || request.branch.trimmed.isEmpty != old.branch.trimmed.isEmpty
@@ -539,8 +541,8 @@ public final class AppModel {
     /// How long typing has to pause before haiku is asked, so it isn't asked on every key.
     var namingDelay = Duration.seconds(1)
 
-    /// Asks haiku for the prompt's branch slug, once typing pauses. A name that's already being
-    /// asked for is stopped, because the prompt it's for has changed.
+    /// Asks haiku for the prompt's branch slug, once typing pauses. If haiku is still naming an
+    /// earlier version of the prompt, that's stopped, because the prompt has changed.
     private func nameBranch() {
         stopNaming()
         let prompt = request.prompt.trimmed
@@ -550,8 +552,8 @@ public final class AppModel {
             namedSlug = nil
             return
         }
-        // A branch typed in the field means haiku isn't needed. The slug is kept for when the
-        // field is cleared again, and then it may already be the one for this prompt.
+        // When a branch is typed in the field, haiku isn't needed. The slug is kept anyway,
+        // because when the field is cleared again, it may still be the one for this prompt.
         guard request.branch.trimmed.isEmpty, currentSlug == nil, let bridge else { return }
         let issue = request.issue.trimmed
         let folder = neutralFolder
@@ -564,7 +566,7 @@ public final class AppModel {
                 bridge, prompt: prompt, project: project, issue: issue, directory: folder)
             guard !Task.isCancelled, let self else { return }
             isNaming = false
-            // A failure leaves the branch to the run, which reports what went wrong.
+            // When haiku fails, the run names the branch and reports what went wrong.
             namedSlug = slug.map {
                 NamedSlug(prompt: prompt, project: project, issue: issue, slug: $0)
             }
@@ -577,7 +579,8 @@ public final class AppModel {
         isNaming = false
     }
 
-    /// The bridge's `name` command. Cancelling the task stops the bridge, and haiku with it.
+    /// The bridge's `name` command. When the task is cancelled, the bridge is stopped, and haiku
+    /// with it.
     /// The issue field goes along, so that `name` takes out of haiku's reply the key a run would.
     private static func askHaiku(
         _ bridge: Bridge, prompt: String, project: String, issue: String, directory: URL

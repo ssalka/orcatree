@@ -78,8 +78,8 @@ mode_flags=() # --<name> flags that aren't built in. Each one has to name a mode
 prompt=''
 prompt_given=0 # 1 when the prompt came from arguments, which always win over stdin
 prompt_assigned=0 # 1 when --issue came without a prompt, so the run wrote one
-# The branch slug haiku already gave for this prompt, when a front end asked ahead of the run, as
-# the app does while you type. The run then doesn't ask haiku again.
+# The branch slug haiku already gave for this prompt, when a front end asked for one ahead of the
+# run, as the app does while you type. When it's set, the run doesn't ask haiku again.
 known_slug=''
 
 run_dir=''
@@ -769,8 +769,8 @@ find_issue() {
   set +f
 }
 
-# assign_prompt: when --issue came without a prompt, tell Claude the issue is theirs. A Linear URL
-# goes in after the key, because it says which workspace the issue is in.
+# assign_prompt: when --issue came without a prompt, tell Claude the issue is theirs. When --issue
+# is a Linear URL, it goes in after the key, because it says which workspace the issue is in.
 assign_prompt() {
   [ -z "$prompt" ] || return 0
   prompt="You have been assigned issue $issue_key"
@@ -847,8 +847,8 @@ ask_haiku() {
 
 # name_branch: work out the worktree name (and branch) as the lowercased issue key plus haiku's
 # slug: eng-812-weissman-score-panel. --branch skips haiku and names the worktree after the
-# branch's last part. So does a prompt the run wrote for --issue, because haiku would learn
-# nothing from it, and the worktree is then named after the issue alone: eng-812.
+# branch's last part. So does --issue without a prompt, because haiku would learn nothing from
+# the prompt the run writes for it. The worktree is then named after the issue alone: eng-812.
 name_branch() {
   if [ -n "$opt_branch" ]; then
     branch=$opt_branch
@@ -862,7 +862,7 @@ name_branch() {
     branch=$branch_slug
     return
   fi
-  # A known slug that isn't one is ignored, and haiku is asked as usual.
+  # When the known slug isn't a slug, it's ignored and haiku is asked as usual.
   if [ -n "$known_slug" ] && is_slug "$known_slug"; then
     branch_slug=$known_slug
   else

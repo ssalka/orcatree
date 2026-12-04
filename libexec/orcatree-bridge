@@ -239,7 +239,8 @@ cmd_issue() {
 }
 
 # name: ask haiku for the prompt's branch slug, the way a run would, so the app can show the
-# branch while you type. A TERM signal stops haiku, for when the prompt changed in the meantime.
+# branch while you type. When the prompt changes in the meantime, the app sends TERM, which stops
+# haiku.
 cmd_name() {
   trap stop TERM INT
   parse_args "$@"
