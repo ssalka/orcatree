@@ -155,6 +155,33 @@ public final class AppModel {
         return [issue, slug].compactMap { $0 }.joined(separator: "-")
     }
 
+    /// The session a run would start, as the library's `name_session` names it: the session
+    /// prefix, then the issue key, or the branch's last part when there's no key. It's known once
+    /// the branch is. When a live session already has the name, the run adds -2, which the window
+    /// can't know before.
+    public var expectedSession: String? {
+        guard let branch = expectedBranch, let prefix = sessionPrefix else { return nil }
+        let name = detected?.issue?.lowercased()
+            ?? branch.components(separatedBy: "/").last?.slugified.nonEmpty
+            ?? branch.slugified.nonEmpty ?? "worktree"
+        return "\(prefix)-\(name)".fitted(to: 40)
+    }
+
+    /// The mode's prefix, or for the other key the skill's name without its plugin, or else lead.
+    /// It's nil while the project's modes are loading.
+    private var sessionPrefix: String? {
+        switch request.start {
+        case .mode:
+            return selectedMode?.prefix
+        case .skill(let skill):
+            let name = skill.trimmed.droppingSlash
+            let bare = name.firstIndex(of: ":").map { name[name.index(after: $0)...] } ?? name[...]
+            return String(bare).slugified.nonEmpty ?? "lead"
+        case nil:
+            return "lead"
+        }
+    }
+
     /// True when the issue stands in for the prompt. The run then names the branch after the
     /// issue, and haiku isn't asked.
     public var issueNamesBranch: Bool {
@@ -171,7 +198,8 @@ public final class AppModel {
         var readout = Readout(
             project: selectedProject?.name, repo: selectedProject?.path, mode: request.mode,
             skill: selectedMode?.skill ?? request.skill?.trimmed.droppingSlash.nonEmpty,
-            issue: detected?.issue, link: detected?.link, branch: expectedBranch)
+            issue: detected?.issue, link: detected?.link, branch: expectedBranch,
+            session: expectedSession)
         switch phase {
         case .idle:
             break
@@ -896,5 +924,30 @@ extension String {
 
     var droppingSlash: String {
         hasPrefix("/") ? String(dropFirst()) : self
+    }
+
+    /// Lowercase letters and digits, with one hyphen for each run of anything else, as the
+    /// library's `slugify` makes it.
+    var slugified: String {
+        var slug = ""
+        for scalar in lowercased().unicodeScalars {
+            if ("a"..."z").contains(scalar) || ("0"..."9").contains(scalar) {
+                slug.unicodeScalars.append(scalar)
+            } else if !slug.isEmpty, !slug.hasSuffix("-") {
+                slug.append("-")
+            }
+        }
+        return slug.hasSuffix("-") ? String(slug.dropLast()) : slug
+    }
+
+    /// The name cut to at most `max` characters, as the library's `fit_name` cuts it. When the
+    /// cut falls inside a word, that word goes too.
+    func fitted(to max: Int) -> String {
+        guard count > max else { return self }
+        var cut = String(prefix(max))
+        if self[index(startIndex, offsetBy: max)] != "-", let hyphen = cut.lastIndex(of: "-") {
+            cut = String(cut[..<hyphen])
+        }
+        return cut.hasSuffix("-") ? String(cut.dropLast()) : cut
     }
 }

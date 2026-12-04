@@ -95,6 +95,7 @@ final class AppModelTests: XCTestCase {
         await wait(for: "the issue") { model.detected?.issue == "ENG-812" }
         XCTAssertEqual(model.readout.branch, "eng-812-weissman-score-panel")
         XCTAssertEqual(model.expectedBranch, "eng-812-weissman-score-panel")
+        XCTAssertEqual(model.readout.session, "lead-eng-812")
         XCTAssertFalse(model.isNaming)
         XCTAssertEqual(try haikuCalls(), 1)
 
@@ -103,6 +104,34 @@ final class AppModelTests: XCTestCase {
         guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
         XCTAssertEqual(plan.branch, "eng-812-weissman-score-panel")
         XCTAssertEqual(try haikuCalls(), 1, "the dry run asked haiku again")
+    }
+
+    func testTheSessionIsKnownOnceTheBranchIsAndMatchesTheRuns() async throws {
+        let model = await startedModel()
+        model.namingDelay = .milliseconds(50)
+        model.request.project = "github:pied-piper/pied-piper"
+        await wait(for: "the modes") { !model.modes.isEmpty }
+        model.request.prompt = "Fix the score panel"
+        XCTAssertNil(model.readout.session)
+        await wait(for: "the name") { model.namedSlug != nil }
+        XCTAssertEqual(model.readout.session, "lead-weissman-score-panel")
+
+        // A typed branch names the session after its last part. When the name is too long, it's
+        // cut to 40 characters, and the plan's session shows the library cuts it the same way.
+        model.toggle(mode: "grill")
+        model.request.branch = "gilfoyle/rework-the-weissman-score-panel-upload-page"
+        XCTAssertEqual(model.readout.session, "grill-rework-the-weissman-score-panel")
+        model.dryRun()
+        await model.waitForRun()
+        guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(plan.session, "grill-rework-the-weissman-score-panel")
+
+        model.request.start = .skill("/prototype")
+        XCTAssertEqual(model.readout.session, "prototype-rework-the-weissman-score")
+        model.dryRun()
+        await model.waitForRun()
+        guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(plan.session, "prototype-rework-the-weissman-score")
     }
 
     func testWhenADryRunNamesTheBranchTheNextRunUsesThatName() async throws {
@@ -224,6 +253,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(model.readout.branch)
         await wait(for: "the issue") { model.detected?.issue == "ENG-812" }
         XCTAssertEqual(model.readout.branch, "eng-812")
+        XCTAssertEqual(model.readout.session, "lead-eng-812")
 
         model.run()
         await model.waitForRun()
