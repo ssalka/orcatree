@@ -21,8 +21,8 @@
 # means.
 #
 # Only the bridge takes --slug, and only as the first option. It's a slug that `name` gave for the
-# same prompt and project. The plan or run uses it instead of asking haiku again, so the branch is
-# the one the app showed while you typed.
+# same prompt, project and --issue. The plan or run uses it instead of asking haiku again, so the
+# branch is the one the app showed while you typed.
 #
 # Events:
 #

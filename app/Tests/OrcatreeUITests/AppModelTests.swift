@@ -105,6 +105,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(try haikuCalls(), 1, "the dry run asked haiku again")
     }
 
+    func testTheIssueFieldsKeyIsTheOneLeftOutOfTheName() async throws {
+        world.environment["FAKE_CLAUDE_SLUG"] = "eng-812-weissman-score"
+        let model = await startedModel()
+        model.namingDelay = .milliseconds(50)
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel, as in ENG-900"
+        await wait(for: "the name") { model.namedSlug != nil }
+        XCTAssertEqual(model.namedSlug?.slug, "eng-812-weissman-score")
+
+        // When the issue field names another key, that key is the one taken out of haiku's
+        // reply, so haiku is asked again.
+        model.request.issue = "ENG-812"
+        await wait(for: "the name for the issue") { model.namedSlug?.slug == "weissman-score" }
+        await wait(for: "the issue") { model.detected?.issue == "ENG-812" }
+        XCTAssertEqual(model.expectedBranch, "eng-812-weissman-score")
+        XCTAssertEqual(try haikuCalls(), 2)
+
+        model.dryRun()
+        await model.waitForRun()
+        guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(plan.branch, "eng-812-weissman-score")
+        XCTAssertEqual(try haikuCalls(), 2, "the dry run asked haiku again")
+    }
+
     func testAShortPromptOrATypedBranchIsntNamed() async throws {
         let model = await startedModel()
         model.namingDelay = .milliseconds(50)

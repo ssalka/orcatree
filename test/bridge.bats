@@ -239,6 +239,12 @@ events() {
   [ "$output" = '{"event":"name","slug":"weissman-score"}' ]
 }
 
+@test "name leaves out the --issue key, not the prompt's" {
+  FAKE_CLAUDE_SLUG=eng-812-weissman-score run --separate-stderr piped 'Fix it, see ENG-900' \
+    name --issue ENG-812
+  [ "$output" = '{"event":"name","slug":"weissman-score"}' ]
+}
+
 @test "name without a prompt, or with haiku failing, is an error" {
   run --separate-stderr bridge name
   [ "$status" -eq 2 ]

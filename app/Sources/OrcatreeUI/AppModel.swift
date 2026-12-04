@@ -474,7 +474,9 @@ public final class AppModel {
         if request.prompt != old.prompt || request.issue != old.issue {
             detectIssue()
         }
+        // The issue counts too, because its key is the one taken out of haiku's slug.
         if request.prompt != old.prompt || request.project != old.project
+            || request.issue.trimmed != old.issue.trimmed
             || request.branch.trimmed.isEmpty != old.branch.trimmed.isEmpty
         {
             nameBranch()
@@ -551,17 +553,21 @@ public final class AppModel {
         // A branch typed in the field means haiku isn't needed. The slug is kept for when the
         // field is cleared again, and then it may already be the one for this prompt.
         guard request.branch.trimmed.isEmpty, currentSlug == nil, let bridge else { return }
+        let issue = request.issue.trimmed
         let folder = neutralFolder
         let delay = namingDelay
         namingTask = Task { [weak self] in
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             self?.isNaming = true
-            let slug = await Self.askHaiku(bridge, prompt: prompt, project: project, directory: folder)
+            let slug = await Self.askHaiku(
+                bridge, prompt: prompt, project: project, issue: issue, directory: folder)
             guard !Task.isCancelled, let self else { return }
             isNaming = false
             // A failure leaves the branch to the run, which reports what went wrong.
-            namedSlug = slug.map { NamedSlug(prompt: prompt, project: project, slug: $0) }
+            namedSlug = slug.map {
+                NamedSlug(prompt: prompt, project: project, issue: issue, slug: $0)
+            }
         }
     }
 
@@ -572,11 +578,13 @@ public final class AppModel {
     }
 
     /// The bridge's `name` command. Cancelling the task stops the bridge, and haiku with it.
+    /// The issue field goes along, so that `name` takes out of haiku's reply the key a run would.
     private static func askHaiku(
-        _ bridge: Bridge, prompt: String, project: String, directory: URL
+        _ bridge: Bridge, prompt: String, project: String, issue: String, directory: URL
     ) async -> String? {
+        let arguments = ["--project", project] + (issue.isEmpty ? [] : ["--issue", issue])
         guard let process = try? bridge.start(
-            "name", arguments: ["--project", project], input: prompt, directory: directory)
+            "name", arguments: arguments, input: prompt, directory: directory)
         else { return nil }
         return await withTaskCancellationHandler {
             do {
@@ -591,12 +599,10 @@ public final class AppModel {
         }
     }
 
-    /// The slug haiku gave for the prompt and project as they are now, which a run can use
+    /// The slug haiku gave for the prompt, project and issue as they are now, which a run can use
     /// instead of asking haiku again.
     var currentSlug: String? {
-        guard let namedSlug, namedSlug.prompt == request.prompt.trimmed,
-            namedSlug.project == request.project
-        else { return nil }
+        guard let namedSlug, namedSlug.names(request) else { return nil }
         return namedSlug.slug
     }
 
@@ -767,16 +773,25 @@ public final class AppModel {
     }
 }
 
-/// haiku's slug for a prompt, and the prompt and project it named.
+/// haiku's slug for a prompt, and the prompt, project and issue field it named.
 public struct NamedSlug: Equatable, Sendable {
     public var prompt: String
     public var project: String
+    /// The issue field, trimmed. Its key is the one `name` took out of haiku's reply.
+    public var issue: String
     public var slug: String
 
-    public init(prompt: String, project: String, slug: String) {
+    public init(prompt: String, project: String, issue: String, slug: String) {
         self.prompt = prompt
         self.project = project
+        self.issue = issue
         self.slug = slug
+    }
+
+    /// True when haiku named the request's prompt, project and issue as they are.
+    func names(_ request: RunRequest) -> Bool {
+        prompt == request.prompt.trimmed && project == request.project
+            && issue == request.issue.trimmed
     }
 }
 

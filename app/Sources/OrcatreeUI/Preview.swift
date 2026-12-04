@@ -35,7 +35,9 @@ extension AppModel {
         detected = preview.detected
         namedSlug = preview.slug.flatMap { slug in
             preview.request.project.map {
-                NamedSlug(prompt: preview.request.prompt.trimmed, project: $0, slug: slug)
+                NamedSlug(
+                    prompt: preview.request.prompt.trimmed, project: $0,
+                    issue: preview.request.issue.trimmed, slug: slug)
             }
         }
         phase = preview.phase
