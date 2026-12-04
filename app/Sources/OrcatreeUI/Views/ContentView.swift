@@ -140,10 +140,14 @@ private struct ControlsColumn: View {
                     label: "issue", channel: .issue, text: $model.request.issue,
                     placeholder: "from the prompt",
                     problem: model.issueProblem != nil || model.problemField == .issue,
-                    help: model.issueProblem ?? "--issue: use this key instead of the one found in the prompt")
+                    help: model.issueProblem
+                        ?? "--issue: use this key instead of the one found in the prompt. Without a prompt, Claude is told it has been assigned the issue")
+                // When the field is empty, it shows the branch haiku named while you typed.
                 FieldBox(
                     label: "branch", channel: .names, text: $model.request.branch,
-                    placeholder: "named by haiku", problem: model.problemField == .branch,
+                    placeholder: model.expectedBranch
+                        ?? (model.issueNamesBranch ? "named after the issue" : "named by haiku"),
+                    problem: model.problemField == .branch,
                     help: "--branch: use this branch name and skip haiku")
                 FieldBox(
                     label: "base", text: $model.request.base, placeholder: "the repo's default",
@@ -172,7 +176,7 @@ private struct ControlsColumn: View {
                 Button("clear") {
                     model.newPrompt()
                 }
-                .disabled(model.request.prompt.isEmpty)
+                .disabled(model.request.prompt.isEmpty && model.request.issue.isEmpty && model.request.branch.isEmpty)
             }
             .buttonStyle(KeyStyle(kind: .text, height: 22))
             .frame(height: 24)

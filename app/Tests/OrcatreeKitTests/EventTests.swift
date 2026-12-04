@@ -30,6 +30,12 @@ final class EventTests: XCTestCase {
         XCTAssertTrue(line.event.isFinal)
     }
 
+    func testANameCarriesHaikusSlug() throws {
+        let line = try BridgeLine(json: #"{"event":"name","slug":"weissman-score-panel"}"#)
+        XCTAssertEqual(line.event, .name("weissman-score-panel"))
+        XCTAssertTrue(line.event.isFinal)
+    }
+
     func testAnEventTheAppDoesntKnowIsAProtocolError() {
         XCTAssertThrowsError(try BridgeLine(json: #"{"event":"telepathy"}"#)) { error in
             XCTAssertTrue(error is BridgeProtocolError)

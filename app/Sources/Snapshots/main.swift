@@ -31,7 +31,7 @@ let link = IssueLink(flag: "--linear-issue", value: "ENG-812")
 func base() -> AppModel.Preview {
     var preview = AppModel.Preview()
     preview.doctor = Doctor(
-        version: "0.2.1",
+        version: "0.3.0",
         dependencies: [
             Dependency(name: "orca", path: "/opt/homebrew/bin/orca"),
             Dependency(name: "claude", path: "\(home)/.local/bin/claude"),
@@ -71,6 +71,7 @@ func typed() -> AppModel.Preview {
     preview.request.prompt = prompt
     preview.request.start = .mode("grill")
     preview.detected = IssueReference(issue: "ENG-812", link: link)
+    preview.slug = "weissman-score-panel"
     return preview
 }
 

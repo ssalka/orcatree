@@ -12,6 +12,8 @@ extension AppModel {
         public var worktrees: [Worktree] = []
         public var notices: [String] = []
         public var detected: IssueReference?
+        /// haiku's slug for the request's prompt.
+        public var slug: String?
         public var phase: Phase = .idle
         public var step: Step?
         public var state: RunState?
@@ -31,6 +33,13 @@ extension AppModel {
         notices = preview.notices
         request = preview.request
         detected = preview.detected
+        namedSlug = preview.slug.flatMap { slug in
+            preview.request.project.map {
+                NamedSlug(
+                    prompt: preview.request.prompt.trimmed, project: $0,
+                    issue: preview.request.issue.trimmed, slug: slug)
+            }
+        }
         phase = preview.phase
         step = preview.step
         state = preview.state

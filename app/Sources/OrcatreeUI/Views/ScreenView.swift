@@ -52,12 +52,18 @@ private struct PlanPage: View {
                 ReadoutRow(
                     label: "issue", channel: .issue, value: readout.issue ?? (readout.link == nil ? nil : "linked"),
                     detail: linkDetail(readout), empty: "none", working: model.activeStep == .issue)
+                // While you type, the branch blinks as haiku names the prompt again.
                 ReadoutRow(
                     label: "branch", channel: .names, value: readout.branch,
-                    empty: "haiku names it", working: model.activeStep == .names && readout.branch == nil)
+                    empty: model.issueNamesBranch ? "the issue names it" : "haiku names it",
+                    working: model.activeStep == .names && readout.branch == nil || model.isNaming)
+                // Without an issue key, the session is named after haiku's slug, so it blinks
+                // with the branch.
                 ReadoutRow(
                     label: "session", channel: .names, value: readout.session,
-                    empty: "follows from the branch", working: model.activeStep == .names && readout.branch != nil)
+                    empty: "follows from the branch",
+                    working: model.activeStep == .names && readout.branch != nil
+                        || model.isNaming && readout.issue == nil)
                 // What exists and what can be done with it come before the explanation, because
                 // an error after the worktree was created can run to many lines.
                 if let worktree = readout.worktree {
