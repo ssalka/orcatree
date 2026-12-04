@@ -149,11 +149,15 @@ public final class AppModel {
     public var expectedBranch: String? {
         if let branch = request.branch.trimmed.nonEmpty { return branch }
         let issue = detected?.issue?.lowercased()
-        if request.prompt.trimmed.isEmpty {
-            return request.issue.trimmed.isEmpty ? nil : issue
-        }
-        guard let slug = namedSlug?.slug else { return nil }
+        if issueNamesBranch { return issue }
+        guard !request.prompt.trimmed.isEmpty, let slug = namedSlug?.slug else { return nil }
         return [issue, slug].compactMap { $0 }.joined(separator: "-")
+    }
+
+    /// True when the issue stands in for the prompt. The run then names the branch after the
+    /// issue, and haiku isn't asked.
+    public var issueNamesBranch: Bool {
+        request.prompt.trimmed.isEmpty && !request.issue.trimmed.isEmpty
     }
 
     public var canStart: Bool {

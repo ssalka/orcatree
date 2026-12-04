@@ -145,6 +145,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.blocker, "write a prompt or name an issue")
         model.request.issue = "eng-812"
         XCTAssertTrue(model.canStart)
+        // Before the issue is found, the screen says the issue names the branch, not haiku.
+        XCTAssertTrue(model.issueNamesBranch)
+        XCTAssertNil(model.readout.branch)
         await wait(for: "the issue") { model.detected?.issue == "ENG-812" }
         XCTAssertEqual(model.readout.branch, "eng-812")
 

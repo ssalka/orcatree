@@ -54,7 +54,8 @@ private struct PlanPage: View {
                     detail: linkDetail(readout), empty: "none", working: model.activeStep == .issue)
                 // While you type, the branch blinks as haiku names the prompt again.
                 ReadoutRow(
-                    label: "branch", channel: .names, value: readout.branch, empty: "haiku names it",
+                    label: "branch", channel: .names, value: readout.branch,
+                    empty: model.issueNamesBranch ? "the issue names it" : "haiku names it",
                     working: model.activeStep == .names && readout.branch == nil || model.isNaming)
                 ReadoutRow(
                     label: "session", channel: .names, value: readout.session,

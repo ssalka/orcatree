@@ -142,10 +142,11 @@ private struct ControlsColumn: View {
                     problem: model.issueProblem != nil || model.problemField == .issue,
                     help: model.issueProblem
                         ?? "--issue: use this key instead of the one found in the prompt. Without a prompt, Claude is told it has been assigned the issue")
-                // Left empty, the field shows the branch haiku named while you typed.
+                // When the field is empty, it shows the branch haiku named while you typed.
                 FieldBox(
                     label: "branch", channel: .names, text: $model.request.branch,
-                    placeholder: model.expectedBranch ?? "named by haiku",
+                    placeholder: model.expectedBranch
+                        ?? (model.issueNamesBranch ? "named after the issue" : "named by haiku"),
                     problem: model.problemField == .branch,
                     help: "--branch: use this branch name and skip haiku")
                 FieldBox(
