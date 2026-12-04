@@ -105,6 +105,56 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(try haikuCalls(), 1, "the dry run asked haiku again")
     }
 
+    func testWhenADryRunNamesTheBranchTheNextRunUsesThatName() async throws {
+        let model = await startedModel()
+        // haiku isn't asked while the prompt is typed, so the dry run asks it.
+        model.namingDelay = .seconds(60)
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        model.dryRun()
+        await model.waitForRun()
+        guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(plan.branch, "eng-812-weissman-score-panel")
+        XCTAssertEqual(model.currentSlug, "weissman-score-panel")
+        XCTAssertEqual(try haikuCalls(), 1)
+
+        model.dryRun()
+        await model.waitForRun()
+        XCTAssertEqual(try haikuCalls(), 1, "the second dry run asked haiku again")
+    }
+
+    func testWhenARunFailsAfterNamingTheBranchTheNextRunUsesThatName() async throws {
+        world.environment["FAKE_ORCA_FAIL"] = "worktree create"
+        let model = await startedModel()
+        model.namingDelay = .seconds(60)
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        model.run()
+        await model.waitForRun()
+        guard case .failed(let failure, _) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(failure.code, "worktree_create_failed")
+        XCTAssertEqual(model.currentSlug, "weissman-score-panel")
+
+        model.dryRun()
+        await model.waitForRun()
+        XCTAssertEqual(try haikuCalls(), 1, "the dry run asked haiku again")
+    }
+
+    func testWhenARunFailsBeforeNamingTheBranchHaikuIsAskedAgain() async throws {
+        world.environment["FAKE_CLAUDE_FAIL"] = "1"
+        let model = await startedModel()
+        model.namingDelay = .milliseconds(50)
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel"
+        // The dry run starts before typing pauses, so haiku hasn't been asked yet.
+        model.dryRun()
+        await model.waitForRun()
+        guard case .failed(let failure, _) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(failure.code, "naming_failed")
+        XCTAssertEqual(try haikuCalls(), 1)
+        await wait(for: "haiku to be asked again") { (try? self.haikuCalls()) == 2 }
+    }
+
     func testTheIssueFieldsKeyIsTheOneLeftOutOfTheName() async throws {
         world.environment["FAKE_CLAUDE_SLUG"] = "eng-812-weissman-score"
         let model = await startedModel()

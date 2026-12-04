@@ -53,8 +53,8 @@ public final class AppModel {
     public internal(set) var detected: IssueReference?
     /// Why the issue field's value can't be used.
     public internal(set) var issueProblem: String?
-    /// haiku's slug for the prompt, asked for while it's typed. It can be for an earlier version
-    /// of the prompt while haiku names the current one.
+    /// haiku's slug for the prompt, asked for while it's typed or taken from the last plan. It can
+    /// be for an earlier version of the prompt while haiku names the current one.
     public internal(set) var namedSlug: NamedSlug?
     /// True while haiku is naming the prompt as it's typed.
     public internal(set) var isNaming = false
@@ -667,6 +667,7 @@ public final class AppModel {
         case .plan(let plan):
             finalJSON = line.json
             phase = .planned(plan)
+            keepSlug(branch: plan.branch, issue: plan.issue)
         case .result(let result):
             finalJSON = line.json
             // Claude is at work in the new worktree, so the controls start over for the next
@@ -680,6 +681,7 @@ public final class AppModel {
         case .failure(let failure):
             finalJSON = line.json
             phase = .failed(failure, kind)
+            keepSlug(branch: namedBranch, issue: state?.issue)
         default:
             break
         }
@@ -693,6 +695,45 @@ public final class AppModel {
                 code: "bridge_failed", message: error.localizedDescription, worktree: state?.worktree,
                 step: step, exit: afterCreate ? 1 : 2),
             kind)
+        keepSlug(branch: namedBranch, issue: state?.issue)
+    }
+
+    /// The branch the run named, until Orca created the worktree. After that, the state has the
+    /// branch from Orca's reply, which can have your branch prefix or a number added.
+    private var namedBranch: String? {
+        state?.worktree == nil ? state?.branch : nil
+    }
+
+    /// After a plan, or a run that failed, the next run should make the branch this one showed.
+    /// So when haiku named the branch, its slug is kept for the prompt, and the next run passes
+    /// it as --slug. When haiku didn't get that far, it's asked again, as it would be after an
+    /// edit, so that the empty branch field shows a name again.
+    private func keepSlug(branch: String?, issue: String?) {
+        if let started = startedRequest,
+            let named = Self.namedSlug(branch: branch, issue: issue, for: started),
+            named.names(request)
+        {
+            namedSlug = named
+        } else if currentSlug == nil {
+            nameBranch()
+        }
+    }
+
+    /// haiku's part of a branch the bridge reported for a request, which is the branch without
+    /// the issue key in front. It's nil when haiku didn't name the branch, because the branch
+    /// field named it or the issue stood in for the prompt.
+    private static func namedSlug(
+        branch: String?, issue: String?, for request: RunRequest
+    ) -> NamedSlug? {
+        let prompt = request.prompt.trimmed
+        guard var slug = branch, let project = request.project, request.branch.trimmed.isEmpty,
+            !prompt.isEmpty
+        else { return nil }
+        if let key = issue?.lowercased() {
+            guard slug.hasPrefix(key + "-") else { return nil }
+            slug.removeFirst(key.count + 1)
+        }
+        return NamedSlug(prompt: prompt, project: project, issue: request.issue.trimmed, slug: slug)
     }
 
     /// Stops the plan or run between two steps. The error that follows says what exists.
