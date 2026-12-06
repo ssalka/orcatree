@@ -31,7 +31,7 @@ public struct EnvironmentSetting: Identifiable, Hashable, Sendable {
             help: "Your modes are in orcatree/config.yaml under this folder."),
         EnvironmentSetting(
             name: "XDG_STATE_HOME", label: "state home", fallback: "~/.local/state",
-            help: "Prompt files are kept in orcatree/prompts under this folder."),
+            help: "Prompt files and drafts are kept in orcatree under this folder."),
         EnvironmentSetting(
             name: "CLAUDE_CONFIG_DIR", label: "claude config", fallback: "~/.claude",
             help: "Where your skills, commands, plugins and sessions are."),

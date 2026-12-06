@@ -526,6 +526,237 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.request.prompt, "Add a dark mode toggle")
     }
 
+    func testADraftNeedsAPromptOrAnIssue() async {
+        let model = await startedModel()
+        XCTAssertFalse(model.canSaveDraft)
+        model.request.issue = "ENG-812"
+        XCTAssertTrue(model.canSaveDraft)
+        model.request.issue = ""
+        model.request.prompt = "  "
+        XCTAssertFalse(model.canSaveDraft)
+    }
+
+    func testSavingADraftKeepsTheRequestAndStartsOverInTheSameProject() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        await wait(for: "the worktrees") { model.worktrees.count == 2 }
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        model.request.start = .mode("grill")
+        model.request.parent = model.worktrees[1]
+        model.request.model = "sonnet"
+        model.request.background = true
+        let typed = model.request
+
+        model.saveDraft()
+
+        XCTAssertEqual(model.drafts.map(\.request), [typed])
+        XCTAssertEqual(model.drafts.first?.url.deletingLastPathComponent().path, model.doctor?.draftDir)
+        var expected = RunRequest()
+        expected.project = "github:pied-piper/pied-piper"
+        XCTAssertEqual(model.request, expected)
+        XCTAssertNil(model.openDraft)
+        XCTAssertEqual(model.status.text, "saved as a draft. it's on the prompts page")
+
+        model.request.prompt = "Next"
+        XCTAssertEqual(model.status.text, "ready")
+    }
+
+    func testADraftComesBackWithItsOptionsAndSavingAgainUpdatesIt() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        await wait(for: "the worktrees") { model.worktrees.count == 2 }
+        model.request.prompt = "Rework the score panel"
+        model.request.start = .mode("proto")
+        model.request.parent = model.worktrees[1]
+        model.request.effort = "high"
+        let typed = model.request
+        model.saveDraft()
+        model.page = .prompts
+
+        model.use(try XCTUnwrap(model.drafts.first))
+        XCTAssertEqual(model.request, typed)
+        XCTAssertEqual(model.openDraft, model.drafts.first)
+        XCTAssertEqual(model.page, .plan)
+
+        model.request.prompt = "Rework the score panel and its tooltip"
+        model.saveDraft()
+        XCTAssertEqual(model.drafts.map(\.request.prompt), ["Rework the score panel and its tooltip"])
+
+        // Clearing the editor leaves the draft as it was saved, and the next save makes another.
+        model.use(try XCTUnwrap(model.drafts.first))
+        model.newPrompt()
+        XCTAssertNil(model.openDraft)
+        model.request.prompt = "Something else"
+        model.saveDraft()
+        XCTAssertEqual(model.drafts.count, 2)
+    }
+
+    func testADraftFromAnotherProjectSwitchesToItAndFindsItsParentThere() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        await wait(for: "the worktrees") { model.worktrees.count == 2 }
+        model.request.prompt = "Fix it"
+        model.request.parent = model.worktrees[1]
+        let parent = model.worktrees[1]
+        model.saveDraft()
+
+        model.request.project = "repo:r-aviato-web"
+        await wait(for: "the other project's worktrees") { model.worktrees.count != 2 }
+        model.use(try XCTUnwrap(model.drafts.first))
+        XCTAssertEqual(model.request.project, "github:pied-piper/pied-piper")
+        await wait(for: "the worktrees") { model.worktrees.count == 2 }
+        XCTAssertEqual(model.request.parent, parent)
+    }
+
+    func testADraftWhoseProjectIsGoneKeepsTheProjectControl() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        var request = RunRequest()
+        request.prompt = "Fix it"
+        request.project = "github:hooli/nucleus"
+        request.parent = Worktree(id: "h::/w/nucleus", path: "/w/nucleus", name: "nucleus", branch: "main")
+        let folder = URL(fileURLWithPath: try XCTUnwrap(model.doctor?.draftDir))
+        _ = try Draft.save(request, in: folder)
+        model.loadDrafts()
+
+        model.use(try XCTUnwrap(model.drafts.first))
+        XCTAssertEqual(model.request.project, "github:pied-piper/pied-piper")
+        XCTAssertNil(model.request.parent)
+        XCTAssertEqual(model.request.prompt, "Fix it")
+    }
+
+    func testADraftOpenedWhileOrcaIsStoppedKeepsItsProjectParentAndMode() async throws {
+        world.environment["FAKE_ORCA_DOWN"] = "1"
+        let model = await startedModel()
+        XCTAssertEqual(model.projects, [])
+        var request = RunRequest()
+        request.prompt = "Fix it"
+        request.project = "github:pied-piper/pied-piper"
+        request.start = .mode("grill")
+        request.parent = Worktree(
+            id: "r-pied-piper::\(world.root.path)/workspaces/feature-x",
+            path: "\(world.root.path)/workspaces/feature-x", name: "Feature X", branch: "feature-x")
+        _ = try Draft.save(request, in: URL(fileURLWithPath: try XCTUnwrap(model.doctor?.draftDir)))
+        model.loadDrafts()
+
+        model.use(try XCTUnwrap(model.drafts.first))
+        XCTAssertEqual(model.request, request)
+        // While Orca is stopped, the worktrees can't be listed and the repo's modes can't be
+        // read. Neither makes the parent or the mode gone.
+        await model.waitForProjectData()
+        XCTAssertEqual(model.request, request)
+
+        model.saveDraft()
+        XCTAssertEqual(model.drafts.map(\.request), [request])
+    }
+
+    func testADraftKeepsItsParentWhenTheWorktreesCantBeListed() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        await wait(for: "the worktrees") { model.worktrees.count == 2 }
+        model.request.prompt = "Fix it"
+        model.request.parent = model.worktrees[1]
+        let typed = model.request
+        model.saveDraft()
+
+        model.set(
+            EnvironmentSetting(name: "FAKE_ORCA_FAIL", label: "fail", fallback: "", help: ""),
+            to: "worktree list")
+        await wait(for: "the reload") { model.worktrees.isEmpty && !model.isLoading }
+        model.use(try XCTUnwrap(model.drafts.first))
+        XCTAssertEqual(model.request, typed)
+        model.saveDraft()
+        XCTAssertEqual(model.drafts.map(\.request), [typed])
+    }
+
+    func testPickingAnotherProjectDropsTheParent() async {
+        let model = await startedModel()
+        model.select(project: "github:pied-piper/pied-piper")
+        await wait(for: "the worktrees") { model.worktrees.count == 2 }
+        model.request.parent = model.worktrees[1]
+
+        model.select(project: "github:pied-piper/pied-piper")
+        XCTAssertEqual(model.request.parent, model.worktrees[1])
+        model.select(project: "repo:r-aviato-web")
+        XCTAssertNil(model.request.parent)
+    }
+
+    func testARunThatStartsClaudeDeletesItsDraftAndADryRunDoesnt() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        model.request.start = .mode("grill")
+        model.saveDraft()
+        model.request.prompt = "Another prompt to keep"
+        model.saveDraft()
+        let draft = try XCTUnwrap(model.drafts.first { $0.request.mode == "grill" })
+        model.use(draft)
+
+        model.dryRun()
+        await model.waitForRun()
+        guard case .planned = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(model.drafts.count, 2)
+
+        model.run()
+        await model.waitForRun()
+        guard case .done = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(model.drafts.map(\.request.prompt), ["Another prompt to keep"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: draft.url.path))
+        XCTAssertNil(model.openDraft)
+    }
+
+    func testAFailedRunKeepsItsDraft() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.request.base = "nonesuch"
+        model.saveDraft()
+        model.use(try XCTUnwrap(model.drafts.first))
+
+        model.run()
+        await model.waitForRun()
+        guard case .failed = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(model.drafts.count, 1)
+        XCTAssertNotNil(model.openDraft)
+    }
+
+    func testDeletingADraftTheEditorHoldsKeepsTheEditor() async throws {
+        let model = await startedModel()
+        var discarded: [URL] = []
+        model.discardDraft = {
+            discarded.append($0)
+            try FileManager.default.removeItem(at: $0)
+        }
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.saveDraft()
+        let draft = try XCTUnwrap(model.drafts.first)
+        model.use(draft)
+
+        model.delete(draft)
+        XCTAssertEqual(discarded, [draft.url])
+        XCTAssertEqual(model.drafts, [])
+        XCTAssertNil(model.openDraft)
+        XCTAssertEqual(model.request.prompt, "Fix it")
+    }
+
+    func testADraftThatCantBeSavedSaysWhyAndKeepsTheEditor() async throws {
+        let model = await startedModel()
+        // A file where the drafts folder should be keeps it from being made.
+        let folder = try XCTUnwrap(model.doctor?.draftDir)
+        try FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: folder).deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: folder, contents: nil)
+        model.request.prompt = "Fix it"
+
+        model.saveDraft()
+        XCTAssertEqual(model.request.prompt, "Fix it")
+        XCTAssertEqual(model.status.tone, .bad)
+        XCTAssertTrue(model.status.text.hasPrefix("the draft wasn't saved."), model.status.text)
+        model.request.prompt = "Fix it now"
+        XCTAssertNotEqual(model.status.tone, .bad)
+    }
+
     func testASettingReachesTheLibrary() async {
         let model = await startedModel()
         model.set(.defaultProject, to: "aviato-ios")

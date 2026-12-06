@@ -914,9 +914,14 @@ name_session() {
   prompt_file=$(prompt_dir)/$session.md
 }
 
+# state_dir: print the folder orcatree keeps its state in: the prompt files, and the app's drafts.
+state_dir() {
+  printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/orcatree"
+}
+
 # prompt_dir: print the folder the prompt files are kept in.
 prompt_dir() {
-  printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/orcatree/prompts"
+  printf '%s' "$(state_dir)/prompts"
 }
 
 # build_commands <worktree path>: the orca calls that create the worktree and start Claude in it.
