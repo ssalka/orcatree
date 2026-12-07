@@ -57,6 +57,7 @@ events() {
     and all(.dependencies[]; .problem == null and (.path | startswith("/")))
     and .userConfig == $home + "/.config/orcatree/config.yaml"
     and .promptDir == $home + "/.local/state/orcatree/prompts"
+    and .draftDir == $home + "/.local/state/orcatree/drafts"
     and .defaultProject == null' <<<"$output"
 }
 

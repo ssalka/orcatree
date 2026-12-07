@@ -35,17 +35,20 @@ public struct Doctor: Decodable, Equatable, Sendable {
     public var orca: OrcaState
     public var userConfig: String
     public var promptDir: String
+    /// Where the app keeps its drafts, next to the prompt files.
+    public var draftDir: String
     public var defaultProject: String?
 
     public init(
         version: String, dependencies: [Dependency], orca: OrcaState, userConfig: String,
-        promptDir: String, defaultProject: String? = nil
+        promptDir: String, draftDir: String, defaultProject: String? = nil
     ) {
         self.version = version
         self.dependencies = dependencies
         self.orca = orca
         self.userConfig = userConfig
         self.promptDir = promptDir
+        self.draftDir = draftDir
         self.defaultProject = defaultProject
     }
 
@@ -118,7 +121,8 @@ public struct ModeList: Decodable, Equatable, Sendable {
     }
 }
 
-public struct Worktree: Decodable, Identifiable, Hashable, Sendable {
+/// A worktree, as the bridge reports it. A draft keeps its parent in the same shape.
+public struct Worktree: Codable, Identifiable, Hashable, Sendable {
     public var id: String
     public var path: String
     public var name: String

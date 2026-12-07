@@ -16,6 +16,11 @@ public struct OrcatreeCommands: Commands {
             }
             .keyboardShortcut("n")
             .disabled(model.isWorking)
+            Button("Save as Draft") {
+                model.saveDraft()
+            }
+            .keyboardShortcut("s")
+            .disabled(!model.canSaveDraft)
         }
         CommandMenu("Run") {
             Button("Dry Run") {

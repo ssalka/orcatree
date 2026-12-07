@@ -363,24 +363,145 @@ private struct ScreenHint: View {
 
 // MARK: - Prompts
 
+/// The drafts, and under them the prompts of earlier runs.
 private struct PromptsPage: View {
     let model: AppModel
 
     var body: some View {
-        if model.promptFiles.isEmpty {
-            ScreenHint("Every run leaves its prompt here. Pick one to put it back in the editor and run it again.")
+        if model.promptFiles.isEmpty && model.drafts.isEmpty {
+            ScreenHint("Drafts you save, and the prompt of every run, are kept here. Pick one to put it back in the editor and run it.")
         } else {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(model.promptFiles) { file in
-                        PromptRow(file: file) {
-                            model.use(file)
+                    if !model.drafts.isEmpty {
+                        SectionTitle("drafts")
+                        ForEach(model.drafts) { draft in
+                            DraftRow(
+                                draft: draft, project: projectName(of: draft),
+                                isOpen: model.openDraft?.id == draft.id,
+                                use: { model.use(draft) }, delete: { model.delete(draft) })
+                        }
+                    }
+                    if !model.promptFiles.isEmpty {
+                        SectionTitle("earlier runs")
+                        ForEach(model.promptFiles) { file in
+                            PromptRow(file: file) {
+                                model.use(file)
+                            }
                         }
                     }
                 }
-                .padding(.vertical, 6)
+                .padding(.bottom, 6)
             }
         }
+    }
+
+    /// The project's name, or its id when Orca no longer has it.
+    private func projectName(of draft: Draft) -> String? {
+        guard let id = draft.request.project else { return nil }
+        return model.projects.first { $0.id == id }?.name ?? id
+    }
+}
+
+private struct SectionTitle: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.label(10.5))
+            .foregroundStyle(Theme.screenDim)
+            .padding(.horizontal, 16)
+            .padding(.top, 14)
+            .padding(.bottom, 3)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A draft: its project and mode, then its prompt. Clicking it puts the prompt and its options
+/// back in the editor. Under the pointer, a key deletes it.
+private struct DraftRow: View {
+    let draft: Draft
+    let project: String?
+    /// True while the editor holds the draft.
+    let isOpen: Bool
+    let use: () -> Void
+    let delete: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: use) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(project ?? "no project")
+                        .font(.mono(12))
+                        .foregroundStyle(project == nil ? Theme.screenDim : Channel.project.color)
+                    if let mode {
+                        Text(mode)
+                            .font(.mono(12))
+                            .foregroundStyle(Channel.mode.color)
+                    }
+                    Spacer(minLength: 8)
+                    Group {
+                        if isOpen {
+                            Text("in the editor")
+                        } else {
+                            Text(draft.saved, format: .relative(presentation: .numeric, unitsStyle: .narrow))
+                        }
+                    }
+                    .font(.label(10.5))
+                    .foregroundStyle(Theme.screenDim)
+                    .opacity(hovering ? 0 : 1)
+                }
+                .lineLimit(1)
+                .truncationMode(.middle)
+                Text(summary)
+                    .font(.label(11.5))
+                    .foregroundStyle(Theme.screenText.opacity(0.86))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(hovering ? Theme.screenHover : .clear)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Put this draft back in the editor with its options")
+        .overlay(alignment: .topTrailing) {
+            if hovering {
+                ScreenKey("delete", action: delete)
+                    .help("Move this draft to the Trash")
+                    .padding(.trailing, 12)
+                    .padding(.top, 5)
+            }
+        }
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Use This Draft", action: use)
+            Button("Move to Trash", action: delete)
+            Button("Show in Finder") {
+                NSWorkspace.shared.activateFileViewerSelecting([draft.url])
+            }
+        }
+    }
+
+    /// The mode as the plan page shows it: its name, or /skill for the other key.
+    private var mode: String? {
+        draft.request.mode ?? draft.request.skill?.trimmed.droppingSlash.nonEmpty.map { "/\($0)" }
+    }
+
+    /// The prompt, or the issue when it stands in for the prompt. The app doesn't save a draft
+    /// that has neither, but a file edited by hand can.
+    private var summary: String {
+        draft.request.prompt.trimmed.nonEmpty
+            ?? draft.request.issue.trimmed.nonEmpty.map { "issue \($0)" }
+            ?? "no prompt or issue"
     }
 }
 

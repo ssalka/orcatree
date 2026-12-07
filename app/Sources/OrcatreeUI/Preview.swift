@@ -21,6 +21,11 @@ extension AppModel {
         public var finalJSON: String?
         public var page: Page = .plan
         public var promptFiles: [PromptFile] = []
+        public var drafts: [Draft] = []
+        /// The draft the editor holds.
+        public var openDraft: Draft?
+        /// The draft that was just saved.
+        public var savedDraft: Draft?
 
         public init() {}
     }
@@ -47,6 +52,9 @@ extension AppModel {
         finalJSON = preview.finalJSON
         page = preview.page
         promptFiles = preview.promptFiles
+        drafts = preview.drafts
+        openDraft = preview.openDraft
+        savedDraft = preview.savedDraft
         isLoading = false
     }
 }

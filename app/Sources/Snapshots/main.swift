@@ -31,7 +31,7 @@ let link = IssueLink(flag: "--linear-issue", value: "ENG-812")
 func base() -> AppModel.Preview {
     var preview = AppModel.Preview()
     preview.doctor = Doctor(
-        version: "0.3.0",
+        version: "0.3.1",
         dependencies: [
             Dependency(name: "orca", path: "/opt/homebrew/bin/orca"),
             Dependency(name: "claude", path: "\(home)/.local/bin/claude"),
@@ -40,7 +40,7 @@ func base() -> AppModel.Preview {
             Dependency(name: "yq", path: "/opt/homebrew/bin/yq"),
         ],
         orca: .running, userConfig: userConfig,
-        promptDir: "\(home)/.local/state/orcatree/prompts")
+        promptDir: "\(home)/.local/state/orcatree/prompts", draftDir: "\(home)/.local/state/orcatree/drafts")
     preview.projects = [
         Project(id: "github:pied-piper/pied-piper", name: "pied-piper", path: repo),
         Project(id: "repo:r-aviato-ios", name: "aviato-ios-app", path: "\(home)/Code/aviato-ios-app"),
@@ -188,7 +188,49 @@ prompts.promptFiles = [
         session: "lead-dark-mode-toggle", url: URL(fileURLWithPath: "/tmp/c.md"),
         modified: now.addingTimeInterval(-4 * 86400), text: "Add a dark mode toggle to settings"),
 ]
+
+// Drafts keep every option, so a draft row shows its project and mode as well as its prompt.
+func draft(_ name: String, age: TimeInterval, _ change: (inout RunRequest) -> Void) -> Draft {
+    var request = RunRequest()
+    change(&request)
+    return Draft(
+        url: URL(fileURLWithPath: "\(home)/.local/state/orcatree/drafts/\(name).json"), request: request,
+        saved: now.addingTimeInterval(-age))
+}
+let drafts = [
+    draft("conjoined-triangles", age: 600) {
+        $0.project = "github:pied-piper/pied-piper"
+        $0.start = .mode("grill")
+        $0.prompt = "Replace the conjoined triangles diagram on the pitch page with the new compression chart (ENG-844)"
+    },
+    draft("issue-only", age: 2 * 3600) {
+        $0.project = "repo:r-aviato-web"
+        $0.issue = "AVI-12"
+    },
+    draft("box", age: 2 * 86400) {
+        $0.project = "github:pied-piper/pied-piper"
+        $0.start = .skill("brainstorming")
+        $0.prompt = "Ways to ship the Box without touching the platform team's code"
+    },
+]
+prompts.drafts = drafts
 states.append(("prompts", prompts))
+
+// A draft put back in the editor. Saving updates it.
+var drafted = typed()
+drafted.request.prompt = drafts[0].request.prompt
+drafted.detected = IssueReference(issue: "ENG-844", link: IssueLink(flag: "--linear-issue", value: "ENG-844"))
+drafted.slug = "compression-chart-pitch-page"
+drafted.drafts = drafts
+drafted.openDraft = drafts[0]
+drafted.page = .prompts
+states.append(("draft-open", drafted))
+
+// Right after a save, the controls have started over and the status line says where it went.
+var saved = base()
+saved.drafts = drafts
+saved.savedDraft = drafts[0]
+states.append(("draft-saved", saved))
 
 var stopped = AppModel.Preview()
 stopped.doctor = base().doctor

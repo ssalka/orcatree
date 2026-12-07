@@ -168,11 +168,22 @@ private struct ControlsColumn: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 2) {
                 FieldLabel("prompt")
+                if model.openDraft != nil {
+                    DraftTag()
+                        .padding(.leading, 6)
+                }
                 Spacer()
                 Button("paste") {
                     if let text = Pasteboard.text { model.request.prompt = text }
                 }
                 .help("Replace the prompt with the clipboard, like pbpaste | orcatree")
+                Button("save draft") {
+                    model.saveDraft()
+                }
+                .disabled(!model.canSaveDraft)
+                .help(model.openDraft == nil
+                    ? "Keep the prompt and its options as a draft on the prompts page, to run later, and start over"
+                    : "Save the changes to this draft, and start over")
                 Button("clear") {
                     model.newPrompt()
                 }
@@ -199,7 +210,7 @@ private struct ControlsColumn: View {
             selection: model.request.project, problem: model.problemField == .project,
             help: selected?.path?.tildified ?? "--project: the Orca project the worktree is made in"
         ) { id in
-            model.request.project = id
+            model.select(project: id)
         }
         .disabled(model.projects.isEmpty)
     }
@@ -314,6 +325,19 @@ private struct ControlsColumn: View {
         .accessibilityLabel("run in background")
         .frame(maxWidth: .infinity, alignment: .leading)
         .help("--bg: don't switch Orca to the new worktree")
+    }
+}
+
+/// Says that the editor holds a draft from the prompts page, which saving updates.
+private struct DraftTag: View {
+    var body: some View {
+        Text("draft")
+            .font(.label(10))
+            .foregroundStyle(Theme.inkSoft)
+            .padding(.horizontal, 5)
+            .frame(height: 15)
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.line, lineWidth: 1))
+            .help("The prompt and its options came from a draft. Saving updates the draft, and a run that starts Claude deletes it")
     }
 }
 

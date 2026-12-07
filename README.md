@@ -116,7 +116,7 @@ its tooltip names the flag.
 | ---------------------------------- | ----------------------------------------------------------- |
 | project                            | `--project`. The window opens on the project you used last, then on `ORCATREE_DEFAULT_PROJECT` |
 | mode keys                          | `--<mode>`, and `other` is `--skill`, for a skill you haven't made a mode for. A second click turns a key off, and with no key on, the prompt goes in as it is |
-| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree`. It can stay empty when the issue field names an issue |
+| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree`, and `save draft` keeps it to run later (see [drafts](#drafts)). It can stay empty when the issue field names an issue |
 | model, effort                      | The flags of the same names                                 |
 | parent                             | `--child`, nested under the worktree you pick               |
 | issue, branch, base                | The flags of the same names                                 |
@@ -133,9 +133,10 @@ its tooltip names the flag.
 - **json** is what `--json` prints for the last dry run or run.
 - **cli** is the same request as an `orcatree` command. After a dry run it also lists the `orca`
   calls a run would make.
-- **prompts** lists the prompt files that earlier runs left behind. Picking one puts its prompt
-  and its mode back in the editor, and each row can copy the command that restarts its session.
-  When no mode starts the prompt's skill, `other` takes it.
+- **prompts** lists your [drafts](#drafts), and under them the prompt files that earlier runs
+  left behind. When you pick an earlier run, its prompt and its mode go back in the editor, and
+  each of those rows can copy the command that restarts its session. When no mode starts the
+  prompt's skill, `other` takes it.
 
 `dry run` (⌘D) is `--dry-run`, and `run` (⌘↩) creates the worktree and starts Claude. While
 either is going, `stop` (⌘.) ends it between two steps, and the screen then says whether a
@@ -154,6 +155,19 @@ An app opened from Finder doesn't get your shell's PATH. So when it starts, the 
 login shell for its environment. That's how it finds `orca`, `claude`, `jq` and `yq`, and it's
 why a variable you export in your shell profile applies in the app as well. A value set in
 Settings wins over the shell's.
+
+### Drafts
+
+When a prompt isn't ready to run, `save draft` (⌘S) keeps it on the prompts page with every
+option you set for it, and the controls start over as they would after a run. When you pick the
+draft later, the prompt and all of those options come back, and the editor is marked `draft`.
+Saving it again then updates that draft rather than adding another, and `clear` lets go of it
+without changing it.
+
+Once a run from a draft has started Claude, the draft is deleted, because the run's prompt file
+has the prompt now. A dry run or a failed run keeps it. To delete one yourself, use the `delete`
+key that shows when the pointer is over it, and the draft goes to the Trash. Each draft is a JSON
+file in `~/.local/state/orcatree/drafts`.
 
 ## What a run does
 
@@ -263,7 +277,7 @@ modes:
 | `ORCATREE_NAMING_TIMEOUT`  | Seconds to wait for the branch name (default 30)                   |
 | `ORCATREE_SETUP_TIMEOUT`   | Seconds to wait for the `.worktreeinclude` files (default 60)      |
 | `XDG_CONFIG_HOME`          | Where your config lives (default `~/.config`)                      |
-| `XDG_STATE_HOME`           | Where prompt files go, under `orcatree/prompts` (`~/.local/state`) |
+| `XDG_STATE_HOME`           | Where prompt files and drafts go, under `orcatree` (`~/.local/state`) |
 | `CLAUDE_CONFIG_DIR`        | Where your skills, commands, plugins and sessions are (`~/.claude`) |
 
 ## `--json` and exit codes

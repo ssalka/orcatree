@@ -27,7 +27,7 @@
 # The functions below count on these options, so the file sets them for whoever sources it.
 set -u -o pipefail
 
-readonly ORCATREE_VERSION=0.3.0
+readonly ORCATREE_VERSION=0.3.1
 
 # The commands a run needs on PATH, besides mikefarah's yq, which check_yq looks at separately.
 readonly REQUIRED_COMMANDS='orca claude jq git'
@@ -914,9 +914,14 @@ name_session() {
   prompt_file=$(prompt_dir)/$session.md
 }
 
+# state_dir: print the folder orcatree keeps its state in: the prompt files, and the app's drafts.
+state_dir() {
+  printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/orcatree"
+}
+
 # prompt_dir: print the folder the prompt files are kept in.
 prompt_dir() {
-  printf '%s' "${XDG_STATE_HOME:-$HOME/.local/state}/orcatree/prompts"
+  printf '%s' "$(state_dir)/prompts"
 }
 
 # build_commands <worktree path>: the orca calls that create the worktree and start Claude in it.

@@ -77,6 +77,26 @@ public final class AppModel {
     /// The prompt files earlier runs left behind, newest first.
     public internal(set) var promptFiles: [PromptFile] = []
 
+    // MARK: Drafts
+
+    /// The drafts saved to run later, newest first.
+    public internal(set) var drafts: [Draft] = []
+    /// The draft the editor holds, when it was picked on the prompts page. Saving again updates
+    /// it instead of adding another, and a run that starts Claude deletes it.
+    public internal(set) var openDraft: Draft?
+    /// The draft that was saved last. The status line says where it went until the next edit.
+    public internal(set) var savedDraft: Draft?
+    /// What went wrong when a draft was saved or moved to the Trash, as the status line says it,
+    /// until the next edit.
+    public internal(set) var draftProblem: String?
+    /// The draft the plan or run in flight started from.
+    private var runningDraft: Draft?
+    /// What deleting a draft does with its file. The tests remove it instead of filling the
+    /// Trash.
+    var discardDraft: (URL) throws -> Void = {
+        try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+    }
+
     // MARK: Settings
 
     /// The environment variables set in the settings window.
@@ -91,8 +111,12 @@ public final class AppModel {
     private var issueTask: Task<Void, Never>?
     private var namingTask: Task<Void, Never>?
     private var settingsTask: Task<Void, Never>?
+    private var projectTask: Task<Void, Never>?
     private var refreshGeneration = 0
     private var projectGeneration = 0
+    /// The project the worktrees were listed for. It's nil until they have been, and when they
+    /// couldn't be listed.
+    private var worktreesProject: String?
 
     /// - Parameter bridge: a bridge to use as it is. The app passes nil, and the model then finds
     ///   the script and asks the shell for its environment in `start()`.
@@ -192,6 +216,12 @@ public final class AppModel {
         blocker == nil && !isWorking
     }
 
+    /// True when there's a prompt or an issue to save, since a run needs one of the two as well.
+    public var canSaveDraft: Bool {
+        !isWorking && doctor != nil
+            && !(request.prompt.trimmed.isEmpty && request.issue.trimmed.isEmpty)
+    }
+
     /// What the screen shows for each name: the bridge's answer once there is one, and before
     /// that what the controls say.
     public var readout: Readout {
@@ -253,8 +283,14 @@ public final class AppModel {
 
     /// One line that says where things stand.
     public var status: (text: String, tone: Tone) {
+        // When a draft can't be saved or moved to the Trash, the plan or result stays on the
+        // screen, so the problem is said before them.
+        if let draftProblem, !isWorking {
+            return (draftProblem, .bad)
+        }
         switch phase {
         case .idle:
+            if savedDraft != nil { return ("saved as a draft. it's on the prompts page", .good) }
             if let blocker { return (blocker, .quiet) }
             return ("ready", .quiet)
         case .working(let kind):
@@ -425,6 +461,7 @@ public final class AppModel {
         }
         await loadProjectData()
         loadPromptFiles()
+        loadDrafts()
     }
 
     /// Starts Orca, which a run would also do, and then loads its projects.
@@ -440,7 +477,17 @@ public final class AppModel {
         let known = Set(projects.map(\.id))
         if let current = request.project, known.contains(current) { return }
         let candidates = [preferences.lastProject, defaultProject]
-        request.project = candidates.compactMap { $0 }.first(where: known.contains)
+        select(project: candidates.compactMap { $0 }.first(where: known.contains))
+    }
+
+    /// Picks another project. The parent is one of the old project's worktrees, so it goes in
+    /// the same edit.
+    public func select(project id: String?) {
+        guard id != request.project else { return }
+        var request = self.request
+        request.project = id
+        request.parent = nil
+        self.request = request
     }
 
     /// Loads the modes and worktrees of the selected project. Without a project, only your own
@@ -449,7 +496,8 @@ public final class AppModel {
         guard let bridge else { return }
         projectGeneration += 1
         let generation = projectGeneration
-        let arguments = request.project.map { ["--project", $0] } ?? []
+        let project = request.project
+        let arguments = project.map { ["--project", $0] } ?? []
 
         var list: ModeList?
         var notices: [String] = []
@@ -464,30 +512,46 @@ public final class AppModel {
         }
 
         var worktrees: [Worktree] = []
-        if request.project != nil, doctor?.orca == .running,
+        var listed: String?
+        if let project, doctor?.orca == .running,
             case .worktrees(let found)? = try? await bridge.query(
                 "worktrees", arguments: arguments, directory: neutralFolder).event
         {
             worktrees = found
+            listed = project
         }
 
         guard generation == projectGeneration else { return }
         modeList = list
         self.notices = notices
         self.worktrees = worktrees
-        // A mode or parent that the new project doesn't have can't stay selected.
-        if let mode = request.mode, !modes.contains(where: { $0.name == mode }) {
+        worktreesProject = listed
+        request = keepingWhatTheProjectHas(request)
+    }
+
+    /// The request without a mode or parent that the selected project doesn't have, because
+    /// those can't stay selected. The parent is matched by its id, and taken as Orca lists it
+    /// now. Only a list that has loaded for the request's project can say that one is gone.
+    /// While Orca is stopped, or a list couldn't load, the choice stays, and a run checks it.
+    private func keepingWhatTheProjectHas(_ request: RunRequest) -> RunRequest {
+        var request = request
+        if let mode = request.mode, let modeList, modeList.projectId == request.project,
+            !modeList.modes.contains(where: { $0.name == mode })
+        {
             request.start = nil
         }
-        if let parent = request.parent, !worktrees.contains(parent) {
-            request.parent = nil
+        if let parent = request.parent, let project = request.project, worktreesProject == project {
+            request.parent = worktrees.first { $0.id == parent.id }
         }
+        return request
     }
 
     // MARK: Editing the request
 
     private func requestChanged(from old: RunRequest) {
         guard request != old else { return }
+        savedDraft = nil
+        draftProblem = nil
         // A plan or result describes the request it was made from, so an edit clears it.
         if !isWorking, phase != .idle {
             phase = .idle
@@ -498,7 +562,7 @@ public final class AppModel {
         }
         if request.project != old.project {
             preferences.lastProject = request.project
-            Task { await loadProjectData() }
+            projectTask = Task { await loadProjectData() }
         }
         if request.prompt != old.prompt || request.issue != old.issue {
             detectIssue()
@@ -525,12 +589,14 @@ public final class AppModel {
     }
 
     /// Clears the prompt and the options that belong to one piece of work. The project, the mode
-    /// and the model stay, because the next prompt usually wants them too.
+    /// and the model stay, because the next prompt usually wants them too. When the editor held a
+    /// draft, the draft stays as it was last saved.
     public func newPrompt() {
         guard !isWorking else { return }
         request.prompt = ""
         request.issue = ""
         request.branch = ""
+        openDraft = nil
     }
 
     /// Asks the bridge for the issue reference in the prompt, shortly after typing stops.
@@ -655,6 +721,9 @@ public final class AppModel {
         warnings = []
         finalJSON = nil
         startedRequest = request
+        runningDraft = openDraft
+        savedDraft = nil
+        draftProblem = nil
         if page == .prompts { page = .plan }
         let command = kind == .plan ? "plan" : "run"
         var arguments = request.arguments
@@ -709,6 +778,12 @@ public final class AppModel {
             request = next
             phase = .done(result)
             loadPromptFiles()
+            // A draft that has been run is done with. Its prompt is in the run's prompt file.
+            if let runningDraft {
+                try? FileManager.default.removeItem(at: runningDraft.url)
+                openDraft = nil
+                loadDrafts()
+            }
         case .failure(let failure):
             finalJSON = line.json
             phase = .failed(failure, kind)
@@ -773,6 +848,11 @@ public final class AppModel {
     }
 
     /// Waits for the plan or run that's in flight. The tests use it.
+    /// Waits for the modes and worktrees of a newly picked project. The tests use it.
+    public func waitForProjectData() async {
+        await projectTask?.value
+    }
+
     public func waitForRun() async {
         await runTask?.value
     }
@@ -797,7 +877,70 @@ public final class AppModel {
             modes.first { $0.skill == skill }.map { .mode($0.name) } ?? .skill(skill)
         }
         self.request = request
+        openDraft = nil
         page = .plan
+    }
+
+    // MARK: Drafts
+
+    public func loadDrafts() {
+        guard let folder = doctor?.draftDir else { return }
+        drafts = Draft.load(from: URL(fileURLWithPath: folder))
+    }
+
+    /// Saves the request as a draft, or over the draft the editor holds. Then the controls start
+    /// over for the next prompt, as they do after a run, and only the project stays.
+    public func saveDraft() {
+        guard canSaveDraft, let folder = doctor?.draftDir else { return }
+        do {
+            let saved = try Draft.save(request, replacing: openDraft, in: URL(fileURLWithPath: folder))
+            var next = RunRequest()
+            next.project = request.project
+            request = next
+            openDraft = nil
+            // This comes after the edit, which would clear it.
+            savedDraft = saved
+        } catch {
+            draftProblem = "the draft wasn't saved. \(error.localizedDescription)"
+        }
+        loadDrafts()
+    }
+
+    /// Puts a draft back in the editor with every option it was saved with. When Orca's
+    /// projects have loaded and the draft's project isn't one of them, the project control
+    /// stays as it is, and the draft's parent, which was in the other project, is dropped.
+    /// Until they've loaded, nothing says the project is gone, so the draft keeps it.
+    public func use(_ draft: Draft) {
+        guard !isWorking else { return }
+        var request = draft.request
+        let gone = !projects.isEmpty && !projects.contains { $0.id == request.project }
+        if request.project == nil || gone {
+            request.project = self.request.project
+            request.parent = nil
+        }
+        // A change of project loads the new project's modes and worktrees, and checks the mode
+        // and the parent against them. In the same project, they're checked here.
+        if request.project == self.request.project {
+            request = keepingWhatTheProjectHas(request)
+        }
+        self.request = request
+        openDraft = draft
+        page = .plan
+    }
+
+    /// Moves a draft to the Trash. When the editor holds the draft, the editor keeps what's in
+    /// it, and saving that makes a new draft. When the draft can't be moved to the Trash, it
+    /// stays where it is and the status line says why, since deleting it for good would lose a
+    /// prompt you expected to get back from the Trash.
+    public func delete(_ draft: Draft) {
+        do {
+            try discardDraft(draft.url)
+            draftProblem = nil
+            if openDraft?.id == draft.id { openDraft = nil }
+        } catch {
+            draftProblem = "the draft wasn't moved to the Trash. \(error.localizedDescription)"
+        }
+        loadDrafts()
     }
 
     // MARK: Settings
