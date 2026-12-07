@@ -648,6 +648,13 @@ final class AppModelTests: XCTestCase {
 
         model.saveDraft()
         XCTAssertEqual(model.drafts.map(\.request), [request])
+
+        // Once Orca starts, its projects include the draft's, so the project and parent stay.
+        model.use(try XCTUnwrap(model.drafts.first))
+        await model.startOrca()
+        await model.waitForProjectData()
+        XCTAssertEqual(model.request.project, request.project)
+        XCTAssertEqual(model.request.parent?.id, request.parent?.id)
     }
 
     func testADraftKeepsItsParentWhenTheWorktreesCantBeListed() async throws {
@@ -738,6 +745,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.drafts, [])
         XCTAssertNil(model.openDraft)
         XCTAssertEqual(model.request.prompt, "Fix it")
+    }
+
+    func testADraftThatCantBeMovedToTheTrashStaysAndSaysWhy() async throws {
+        let model = await startedModel()
+        model.discardDraft = { _ in throw CocoaError(.fileWriteNoPermission) }
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.saveDraft()
+        let draft = try XCTUnwrap(model.drafts.first)
+        model.use(draft)
+
+        model.delete(draft)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: draft.url.path))
+        XCTAssertEqual(model.drafts, [draft])
+        XCTAssertEqual(model.openDraft, draft)
+        XCTAssertEqual(model.status.tone, .bad)
+        XCTAssertTrue(model.status.text.hasPrefix("the draft wasn't moved to the Trash."), model.status.text)
+
+        model.discardDraft = { try FileManager.default.removeItem(at: $0) }
+        model.delete(draft)
+        XCTAssertEqual(model.drafts, [])
+        XCTAssertNotEqual(model.status.tone, .bad)
     }
 
     func testADraftThatCantBeSavedSaysWhyAndKeepsTheEditor() async throws {

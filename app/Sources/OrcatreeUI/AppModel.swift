@@ -86,7 +86,8 @@ public final class AppModel {
     public internal(set) var openDraft: Draft?
     /// The draft that was saved last. The status line says where it went until the next edit.
     public internal(set) var savedDraft: Draft?
-    /// Why the draft couldn't be saved, until the next edit.
+    /// What went wrong when a draft was saved or moved to the Trash, as the status line says it,
+    /// until the next edit.
     public internal(set) var draftProblem: String?
     /// The draft the plan or run in flight started from.
     private var runningDraft: Draft?
@@ -282,9 +283,10 @@ public final class AppModel {
 
     /// One line that says where things stand.
     public var status: (text: String, tone: Tone) {
-        // A save that failed leaves the plan or result on the screen, so it's said before them.
+        // When a draft can't be saved or moved to the Trash, the plan or result stays on the
+        // screen, so the problem is said before them.
         if let draftProblem, !isWorking {
-            return ("the draft wasn't saved. \(draftProblem)", .bad)
+            return (draftProblem, .bad)
         }
         switch phase {
         case .idle:
@@ -899,7 +901,7 @@ public final class AppModel {
             // This comes after the edit, which would clear it.
             savedDraft = saved
         } catch {
-            draftProblem = error.localizedDescription
+            draftProblem = "the draft wasn't saved. \(error.localizedDescription)"
         }
         loadDrafts()
     }
@@ -927,14 +929,17 @@ public final class AppModel {
     }
 
     /// Moves a draft to the Trash. When the editor holds the draft, the editor keeps what's in
-    /// it, and saving that makes a new draft.
+    /// it, and saving that makes a new draft. When the draft can't be moved to the Trash, it
+    /// stays where it is and the status line says why, since deleting it for good would lose a
+    /// prompt you expected to get back from the Trash.
     public func delete(_ draft: Draft) {
         do {
             try discardDraft(draft.url)
+            draftProblem = nil
+            if openDraft?.id == draft.id { openDraft = nil }
         } catch {
-            try? FileManager.default.removeItem(at: draft.url)
+            draftProblem = "the draft wasn't moved to the Trash. \(error.localizedDescription)"
         }
-        if openDraft?.id == draft.id { openDraft = nil }
         loadDrafts()
     }
 
