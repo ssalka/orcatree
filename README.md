@@ -56,6 +56,8 @@ orcatree [options] --issue <key>
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
   --model <name>     Claude's model: fable, opus or sonnet (default opus)
   --effort <level>   effort for the Claude session
+  --image <file>     a PNG, JPEG, GIF or WebP image for Claude to see with the prompt. Repeat it
+                     for more than one
   --bg               don't switch Orca to the new worktree
   --child            nest the worktree under the one you're in (top level otherwise)
   --dry-run          work out the project, mode, branch and session name, create nothing
@@ -68,6 +70,12 @@ When there's no prompt argument and stdin isn't a terminal, the prompt is read f
 `pbpaste | orcatree --grill` works. An argument always wins over stdin. Words after `--` are part
 of the prompt even when they look like options. When you pass `--issue` without a prompt, Claude
 is told "You have been assigned issue ENG-812", and the branch is named after the issue alone.
+
+Claude Code has no flag that attaches an image to a session's first prompt, so `--image` works
+the way giving Claude an image's path does. The run copies each image next to the session's
+prompt file and lists the copies after the prompt, and Claude opens them with its Read tool.
+Because they're copies, you can delete a screenshot once it's in a run. Reading a file outside the
+worktree can need your approval, so the session may ask before it looks at the images.
 
 With the modes from [`examples/config.yaml`](examples/config.yaml):
 
@@ -212,8 +220,19 @@ those checks, it leaves nothing behind.
 
    The prompt file is `/<skill> <prompt>` with a mode. Because Claude reads the prompt from that
    file, the prompt arrives as one argument however long it is, the slash command always runs,
-   and quotes in the prompt need no escaping. The file stays after the run, so you can restart the
-   session later with the same prompt. Orca's sidebar shows the session's status as usual.
+   and quotes in the prompt need no escaping. With `--image`, the images are copied into a folder
+   named after the session, next to its prompt file, and the prompt file lists them after the
+   prompt:
+
+   ```
+   /grill-me Rework the Weissman score panel on the upload page (ENG-812)
+
+   Attached images:
+   /Users/richard/.local/state/orcatree/prompts/grill-eng-812/1.png
+   ```
+
+   The file and the images stay after the run, so you can restart the session later with the
+   same prompt. Orca's sidebar shows the session's status as usual.
 
 Finally it prints the worktree path, branch, session name and terminal handle.
 
@@ -293,9 +312,12 @@ modes:
   "session": "grill-eng-812",
   "worktree": { "id": "<repoId>::<path>", "path": "/…/eng-812-weissman-score-panel" },
   "terminal": "<handle>",
-  "promptFile": "/…/orcatree/prompts/grill-eng-812.md"
+  "promptFile": "/…/orcatree/prompts/grill-eng-812.md",
+  "images": ["/…/orcatree/prompts/grill-eng-812/1.png"]
 }
 ```
+
+`images` holds the copies that `--image` made, and it's empty without `--image`.
 
 With `--dry-run`, `worktree` and `terminal` are null, and `dryRun: true` and `commands` (the
 `orca` calls it would make, as argument arrays) are added. `--help --json` prints the modes

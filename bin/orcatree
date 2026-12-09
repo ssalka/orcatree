@@ -54,6 +54,8 @@ Options:
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
   --model <name>     Claude's model: fable, opus or sonnet (default opus)
   --effort <level>   effort for the Claude session
+  --image <file>     a PNG, JPEG, GIF or WebP image for Claude to see with the prompt. Repeat it
+                     for more than one
   --bg               don't switch Orca to the new worktree
   --child            nest the worktree under the one you're in (top level otherwise)
   --dry-run          work out the project, mode, branch and session name, create nothing
@@ -110,6 +112,10 @@ print_dry_run() {
   row branch "$branch"
   row session "$session"
   row prompt "$(tildify "$prompt_file")"
+  local image
+  for image in ${image_files[@]+"${image_files[@]}"}; do
+    row image "$(tildify "$image")"
+  done
   printf '\nWould run:\n  %s\n  %s\n' "$(shell_words "${worktree_cmd[@]}")" \
     "$(shell_words "${terminal_cmd[@]}")"
 }
