@@ -5,7 +5,8 @@
 # as line-delimited JSON on stdout: one object per line, each with an "event" member.
 #
 #   orcatree-bridge doctor                the version, each dependency, whether Orca is running,
-#                                         and the folders for prompt files and the app's drafts
+#                                         and the folders for prompt files, the app's drafts and
+#                                         the images dropped on the app's prompt
 #   orcatree-bridge open                  start Orca when it isn't running
 #   orcatree-bridge projects              Orca's projects, and the one a run would default to
 #   orcatree-bridge modes [options]       the modes available, as `orcatree --help --json` lists
@@ -180,9 +181,10 @@ cmd_doctor() {
     if orca_reachable; then orca_state=running; else orca_state=stopped; fi
   fi
   config_paths
-  printf '],"orca":"%s","userConfig":%s,"promptDir":%s,"draftDir":%s,"defaultProject":%s}\n' \
+  printf '],"orca":"%s","userConfig":%s,"promptDir":%s,"draftDir":%s,"imageDir":%s,"defaultProject":%s}\n' \
     "$orca_state" "$(json_string "$user_config")" "$(json_string "$(prompt_dir)")" \
-    "$(json_string "$(state_dir)/drafts")" "$(json_or_null "${ORCATREE_DEFAULT_PROJECT:-}")"
+    "$(json_string "$(state_dir)/drafts")" "$(json_string "$(state_dir)/images")" \
+    "$(json_or_null "${ORCATREE_DEFAULT_PROJECT:-}")"
 }
 
 cmd_open() {

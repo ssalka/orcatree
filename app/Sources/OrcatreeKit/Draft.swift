@@ -58,6 +58,7 @@ public struct Draft: Identifiable, Equatable, Sendable {
         var base: String?
         var model: String?
         var effort: String?
+        var images: [String]?
         var background: Bool?
         var parent: Worktree?
 
@@ -72,6 +73,7 @@ public struct Draft: Identifiable, Equatable, Sendable {
             base = request.base.nonEmpty
             model = request.model.nonEmpty
             effort = request.effort.nonEmpty
+            images = request.images.isEmpty ? nil : request.images
             background = request.background ? true : nil
             parent = request.parent
         }
@@ -86,6 +88,7 @@ public struct Draft: Identifiable, Equatable, Sendable {
             request.base = base ?? ""
             request.model = model ?? ""
             request.effort = effort ?? ""
+            request.images = images ?? []
             request.background = background ?? false
             request.parent = parent
             return request

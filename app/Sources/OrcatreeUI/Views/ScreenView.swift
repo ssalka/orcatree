@@ -445,6 +445,7 @@ private struct DraftRow: View {
                             .font(.mono(12))
                             .foregroundStyle(Channel.mode.color)
                     }
+                    ImageCount(count: draft.request.images.count)
                     Spacer(minLength: 8)
                     Group {
                         if isOpen {
@@ -505,6 +506,19 @@ private struct DraftRow: View {
     }
 }
 
+/// How many images a draft or an earlier run has, beside its names. Nothing shows without any.
+private struct ImageCount: View {
+    let count: Int
+
+    var body: some View {
+        if count > 0 {
+            Text(count == 1 ? "1 image" : "\(count) images")
+                .font(.label(10.5))
+                .foregroundStyle(Theme.screenDim)
+        }
+    }
+}
+
 /// An earlier run's prompt. Clicking it puts the prompt back in the editor. Under the pointer, a
 /// key offers the command that starts that session again.
 private struct PromptRow: View {
@@ -522,13 +536,14 @@ private struct PromptRow: View {
                         .foregroundStyle(Channel.names.color)
                         .lineLimit(1)
                         .truncationMode(.middle)
+                    ImageCount(count: file.images.count)
                     Spacer(minLength: 8)
                     Text(file.modified, format: .relative(presentation: .numeric, unitsStyle: .narrow))
                         .font(.label(10.5))
                         .foregroundStyle(Theme.screenDim)
                         .opacity(hovering ? 0 : 1)
                 }
-                Text(file.text)
+                Text(file.promptText)
                     .font(.label(11.5))
                     .foregroundStyle(Theme.screenText.opacity(0.86))
                     .lineLimit(2)

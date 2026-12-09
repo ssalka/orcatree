@@ -16,13 +16,15 @@ final class RequestTests: XCTestCase {
         request.base = "main"
         request.model = "opus"
         request.effort = "high"
+        request.images = ["/i/1.png", "/i/shot 2.jpeg"]
         request.background = true
         request.parent = Worktree(id: "r::/w", path: "/w", name: "w", branch: "w")
         XCTAssertEqual(
             request.arguments,
             [
                 "--project", "github:pied-piper/pied-piper", "--grill", "--issue", "ENG-812", "--branch",
-                "gilfoyle/panel", "--base", "main", "--model", "opus", "--effort", "high", "--bg", "--child",
+                "gilfoyle/panel", "--base", "main", "--model", "opus", "--effort", "high",
+                "--image", "/i/1.png", "--image", "/i/shot 2.jpeg", "--bg", "--child",
             ])
         XCTAssertEqual(request.directory?.path, "/w")
     }

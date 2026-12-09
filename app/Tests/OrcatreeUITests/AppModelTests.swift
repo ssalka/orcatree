@@ -1,3 +1,4 @@
+import AppKit
 import OrcatreeKit
 @testable import OrcatreeUI
 import TestSupport
@@ -358,7 +359,10 @@ final class AppModelTests: XCTestCase {
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         XCTAssertEqual(
             Set(object.keys),
-            ["project", "mode", "skill", "model", "issue", "branch", "session", "worktree", "terminal", "promptFile", "dryRun", "commands"])
+            [
+                "project", "mode", "skill", "model", "issue", "branch", "session", "worktree", "terminal", "promptFile",
+                "images", "dryRun", "commands",
+            ])
         XCTAssertTrue(json.contains(#""session": "proto-eng-812""#))
     }
 
@@ -816,5 +820,140 @@ final class AppModelTests: XCTestCase {
         let model = await startedModel()
         XCTAssertEqual(model.blocker?.hasPrefix("yq isn't on PATH"), true)
         XCTAssertFalse(model.canStart)
+    }
+
+    // MARK: Images
+
+    /// A small PNG.
+    private func png() throws -> Data {
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        return try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+    }
+
+    private var imageFolder: URL {
+        URL(fileURLWithPath: world.environment["XDG_STATE_HOME"]!).appendingPathComponent("orcatree/images")
+    }
+
+    private func imagesInFolder() -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: imageFolder.path)) ?? []).sorted()
+    }
+
+    func testDroppedImagesAreCopiedAndTheRunPassesThemToClaude() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Rework the score panel (ENG-812)"
+        let screenshot = world.root.appendingPathComponent("elsewhere/Screenshot.png")
+        try png().write(to: screenshot)
+
+        model.addImages([.file(screenshot), .data(try png())])
+        XCTAssertEqual(model.request.images.count, 2)
+        XCTAssertEqual(model.request.images.map { URL(fileURLWithPath: $0).deletingLastPathComponent() }, [imageFolder, imageFolder])
+        XCTAssertEqual(imagesInFolder().count, 2)
+        XCTAssertTrue(model.commandLine.contains("--image \(model.request.images[0])"))
+        // A screenshot's thumbnail is deleted once it's been dropped. The copy is what's used.
+        try FileManager.default.removeItem(at: screenshot)
+
+        model.run()
+        await model.waitForRun()
+
+        guard case .done(let result) = model.phase else { return XCTFail("\(model.phase)") }
+        let session = world.promptFolder.appendingPathComponent(result.session)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: session.path).sorted(), ["1.png", "2.png"])
+        XCTAssertEqual(model.promptFiles.first?.images, [session.path + "/1.png", session.path + "/2.png"])
+        XCTAssertEqual(model.promptFiles.first?.promptText, "Rework the score panel (ENG-812)")
+        // The run made copies of its own, so the app's are gone.
+        XCTAssertEqual(imagesInFolder(), [])
+    }
+
+    func testWhatIsntAnImageIsLeftOutAndTheStatusLineSaysSo() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.addImages([.data(Data("not an image".utf8))])
+        XCTAssertEqual(model.request.images, [])
+        XCTAssertEqual(model.status.text, "that image couldn't be read, so it wasn't added")
+        XCTAssertEqual(model.status.tone, .bad)
+
+        model.addImages([.data(try png()), .data(Data("not an image".utf8))])
+        XCTAssertEqual(model.request.images.count, 1)
+        XCTAssertEqual(model.status.text, "1 of the 2 images couldn't be read, so it wasn't added")
+
+        model.request.prompt = "Fix it"
+        XCTAssertEqual(model.status.text, "ready")
+    }
+
+    func testAnImageTakenOffThePromptIsDeletedUnlessADraftHasIt() async throws {
+        let model = await startedModel()
+        model.discardDraft = { try FileManager.default.removeItem(at: $0) }
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.addImages([.data(try png())])
+        let image = try XCTUnwrap(model.request.images.first)
+
+        // Saving the draft starts the editor over, and the draft keeps the image.
+        model.saveDraft()
+        XCTAssertEqual(model.request.images, [])
+        let draft = try XCTUnwrap(model.drafts.first)
+        XCTAssertEqual(draft.request.images, [image])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: image))
+
+        model.use(draft)
+        XCTAssertEqual(model.request.images, [image])
+        model.removeImage(image)
+        XCTAssertEqual(model.request.images, [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: image))
+
+        model.delete(draft)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: image))
+
+        // Clearing the prompt deletes the images it had, too.
+        model.addImages([.data(try png())])
+        XCTAssertEqual(imagesInFolder().count, 1)
+        model.newPrompt()
+        XCTAssertEqual(imagesInFolder(), [])
+    }
+
+    func testStartingDeletesImagesLeftFromBeforeThatNoDraftHas() async throws {
+        try FileManager.default.createDirectory(at: imageFolder, withIntermediateDirectories: true)
+        try png().write(to: imageFolder.appendingPathComponent("left-over.png"))
+        _ = await startedModel()
+        XCTAssertEqual(imagesInFolder(), [])
+    }
+
+    func testAnEarlierPromptsImagesComeBackAsNewCopies() async throws {
+        let model = await startedModel()
+        let session = world.root.appendingPathComponent("elsewhere/grill-eng-812")
+        try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
+        let kept = session.appendingPathComponent("1.png")
+        try png().write(to: kept)
+        let file = PromptFile(
+            session: "grill-eng-812", url: URL(fileURLWithPath: session.path + ".md"), modified: .now,
+            text: "/grill-me Rework the panel\n\nAttached images:\n\(kept.path)\n\(session.path)/2.png")
+
+        model.use(file)
+        XCTAssertEqual(model.request.prompt, "Rework the panel")
+        XCTAssertEqual(model.request.mode, "grill")
+        let image = try XCTUnwrap(model.request.images.first)
+        XCTAssertEqual(model.request.images.count, 1)
+        XCTAssertEqual(URL(fileURLWithPath: image).deletingLastPathComponent(), imageFolder)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: image)), try Data(contentsOf: kept))
+        // The second image is gone, so it's left out, and the status line says so.
+        XCTAssertEqual(model.status.text, "1 of the 2 images couldn't be read, so it wasn't added")
+    }
+
+    func testAnImageThatsGoneStopsTheRunAtThePrompt() async {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.request.images = [world.root.appendingPathComponent("gone.png").path]
+
+        model.run()
+        await model.waitForRun()
+
+        guard case .failed(let failure, _) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(failure.code, "image_not_found")
+        XCTAssertEqual(model.problemField, .prompt)
+        XCTAssertEqual(model.status.text, "stopped at prompt. nothing was created")
     }
 }

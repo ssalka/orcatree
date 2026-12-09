@@ -40,7 +40,8 @@ func base() -> AppModel.Preview {
             Dependency(name: "yq", path: "/opt/homebrew/bin/yq"),
         ],
         orca: .running, userConfig: userConfig,
-        promptDir: "\(home)/.local/state/orcatree/prompts", draftDir: "\(home)/.local/state/orcatree/drafts")
+        promptDir: "\(home)/.local/state/orcatree/prompts", draftDir: "\(home)/.local/state/orcatree/drafts",
+        imageDir: "\(home)/.local/state/orcatree/images")
     preview.projects = [
         Project(id: "github:pied-piper/pied-piper", name: "pied-piper", path: repo),
         Project(id: "repo:r-aviato-ios", name: "aviato-ios-app", path: "\(home)/Code/aviato-ios-app"),
@@ -176,7 +177,13 @@ let now = Date()
 prompts.promptFiles = [
     PromptFile(
         session: "grill-eng-812", url: URL(fileURLWithPath: promptFile), modified: now.addingTimeInterval(-240),
-        text: "/grill-me \(prompt)"),
+        text: """
+            /grill-me \(prompt)
+
+            Attached images:
+            \(home)/.local/state/orcatree/prompts/grill-eng-812/1.png
+            \(home)/.local/state/orcatree/prompts/grill-eng-812/2.png
+            """),
     PromptFile(
         session: "proto-drag-to-reorder-nodes", url: URL(fileURLWithPath: "/tmp/a.md"),
         modified: now.addingTimeInterval(-3 * 3600), text: "/prototype Try drag-to-reorder for PiperNet's node list"),
@@ -202,6 +209,7 @@ let drafts = [
         $0.project = "github:pied-piper/pied-piper"
         $0.start = .mode("grill")
         $0.prompt = "Replace the conjoined triangles diagram on the pitch page with the new compression chart (ENG-844)"
+        $0.images = ["\(home)/.local/state/orcatree/images/3f2a9c1e.png"]
     },
     draft("issue-only", age: 2 * 3600) {
         $0.project = "repo:r-aviato-web"
@@ -231,6 +239,72 @@ var saved = base()
 saved.drafts = drafts
 saved.savedDraft = drafts[0]
 states.append(("draft-saved", saved))
+
+// Images dropped on the prompt sit in a row along its bottom. A long prompt fades out above
+// them, and a short one doesn't reach them.
+let imageFolder = FileManager.default.temporaryDirectory.appendingPathComponent("orcatree-snapshot-images")
+try FileManager.default.createDirectory(at: imageFolder, withIntermediateDirectories: true)
+
+/// Draws a made-up screenshot of a page: a bar across the top in `accent`, and grey blocks of
+/// content under it.
+func screenshot(_ name: String, width: Int, height: Int, accent: NSColor, dark: Bool = false) throws -> String {
+    guard let bitmap = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+        samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+        bytesPerRow: 0, bitsPerPixel: 0)
+    else { throw CocoaError(.fileWriteUnknown) }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+    let w = CGFloat(width), h = CGFloat(height)
+    NSColor(white: dark ? 0.12 : 0.97, alpha: 1).setFill()
+    NSRect(x: 0, y: 0, width: w, height: h).fill()
+    accent.setFill()
+    NSRect(x: 0, y: h * 0.82, width: w, height: h * 0.18).fill()
+    NSColor(white: dark ? 0.28 : 0.82, alpha: 1).setFill()
+    for (index, share) in [0.7, 0.45, 0.6].enumerated() {
+        NSRect(x: w * 0.08, y: h * (0.62 - 0.16 * CGFloat(index)), width: w * share, height: h * 0.08).fill()
+    }
+    accent.withAlphaComponent(0.55).setFill()
+    NSBezierPath(ovalIn: NSRect(x: w * 0.7, y: h * 0.12, width: h * 0.3, height: h * 0.3)).fill()
+    NSGraphicsContext.restoreGraphicsState()
+    guard let png = bitmap.representation(using: .png, properties: [:]) else {
+        throw CocoaError(.fileWriteUnknown)
+    }
+    let url = imageFolder.appendingPathComponent(name)
+    try png.write(to: url)
+    return url.path
+}
+
+func rgb(_ hex: UInt32) -> NSColor {
+    NSColor(
+        srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+        blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+}
+
+let images = [
+    try screenshot("upload-page.png", width: 1440, height: 900, accent: rgb(0x3BA4FF)),
+    try screenshot("score-panel.png", width: 800, height: 800, accent: rgb(0xFF4F00)),
+    try screenshot("dark-theme.png", width: 1200, height: 800, accent: rgb(0x35D98A), dark: true),
+]
+
+var imaged = typed()
+imaged.request.prompt = """
+    Rework the Weissman score panel on the upload page (ENG-812). The screenshots show where it \
+    breaks: the score overlaps the compression ratio at narrow widths, and the sparkline loses \
+    its last point when a file finishes uploading.
+
+    Keep the layout from the second screenshot, but move the ratio under the score and give the \
+    sparkline the panel's full width. The middle-out comparison chart stays where it is.
+
+    Check it in the dark theme too, since Gilfoyle's build uses it by default, and make sure the \
+    panel still fits when the file name is long.
+    """
+imaged.request.images = images
+states.append(("images", imaged))
+
+var imagedShort = typed()
+imagedShort.request.images = Array(images.prefix(2))
+states.append(("images-short", imagedShort))
 
 var stopped = AppModel.Preview()
 stopped.doctor = base().doctor

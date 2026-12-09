@@ -12,6 +12,9 @@ public struct RunRequest: Equatable, Sendable {
     public var base = ""
     public var model = ""
     public var effort = ""
+    /// --image: the images Claude sees with the prompt, as paths. The app's are copies in its
+    /// image folder (see `PromptImages`).
+    public var images: [String] = []
     /// --bg: don't switch Orca to the new worktree.
     public var background = false
     /// --child: the worktree to nest the new one under.
@@ -63,6 +66,9 @@ public struct RunRequest: Equatable, Sendable {
             ("--effort", effort),
         ] where !value.trimmed.isEmpty {
             arguments += [flag, value.trimmed]
+        }
+        for image in images {
+            arguments += ["--image", image]
         }
         if background {
             arguments.append("--bg")

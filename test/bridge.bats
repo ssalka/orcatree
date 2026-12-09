@@ -58,6 +58,7 @@ events() {
     and .userConfig == $home + "/.config/orcatree/config.yaml"
     and .promptDir == $home + "/.local/state/orcatree/prompts"
     and .draftDir == $home + "/.local/state/orcatree/drafts"
+    and .imageDir == $home + "/.local/state/orcatree/images"
     and .defaultProject == null' <<<"$output"
 }
 

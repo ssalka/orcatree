@@ -22,6 +22,7 @@ final class DraftTests: XCTestCase {
         request.base = "main"
         request.model = "sonnet"
         request.effort = "high"
+        request.images = ["/s/images/a.png", "/s/images/b.jpeg"]
         request.background = true
         request.parent = Worktree(id: "r::/w/feature-x", path: "/w/feature-x", name: "Feature X", branch: "feature-x")
         return request
