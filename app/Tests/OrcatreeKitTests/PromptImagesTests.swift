@@ -63,4 +63,36 @@ final class PromptImagesTests: XCTestCase {
         // A folder that isn't there yet has nothing to sweep.
         PromptImages.sweep(folder.appendingPathComponent("missing"), keeping: [])
     }
+
+    func testAHeldImageIsKeptUntilItsTimeRunsOut() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let soon = try PromptImages.take(.data(try image(.png)), into: folder)
+        let later = try PromptImages.take(.data(try image(.png)), into: folder)
+        let gone = folder.appendingPathComponent("gone.png")
+        try PromptImages.hold([soon.path, gone.path], in: folder, until: now + 60)
+        try PromptImages.hold([later.path], in: folder, until: now + 120)
+        // Holding an image again for less time doesn't cut its time short.
+        try PromptImages.hold([later.path], in: folder, until: now + 30)
+
+        PromptImages.sweep(folder, keeping: [], now: now)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: soon.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: later.path))
+
+        PromptImages.sweep(folder, keeping: [], now: now + 90)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: soon.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: later.path))
+
+        // Once nothing is held, the list goes too.
+        PromptImages.sweep(folder, keeping: [later.path], now: now + 150)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: later.path))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), [later.lastPathComponent])
+    }
+
+    func testNothingIsSweptWhenWhatsHeldCantBeRead() throws {
+        let image = try PromptImages.take(.data(try image(.png)), into: folder)
+        try "not json".write(to: folder.appendingPathComponent(".held.json"), atomically: true, encoding: .utf8)
+        PromptImages.sweep(folder, keeping: [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: image.path))
+        XCTAssertThrowsError(try PromptImages.hold([image.path], in: folder, until: .now))
+    }
 }

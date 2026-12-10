@@ -652,18 +652,16 @@ public final class AppModel {
         doctor.map { URL(fileURLWithPath: $0.imageDir) }
     }
 
-    /// Deletes the copies in the image folder that neither the prompt nor a draft has. The
-    /// drafts are read from their folder, so a draft that was saved a moment ago counts. While a
-    /// plan or run is going it may still need its images, so nothing is deleted then.
+    /// Deletes the copies in the image folder that neither the prompt nor a draft has, unless
+    /// they're held for a draft in the Trash. The drafts are read from their folder, so a draft
+    /// that was saved a moment ago counts. When one of them can't be read, nothing is deleted,
+    /// since the images only it has would look unused. While a plan or run is going it may still
+    /// need its images, so nothing is deleted then either.
     private func sweepImages() {
-        guard !isWorking, let folder = imageFolder else { return }
-        var kept = Set(request.images)
-        if let drafts = doctor?.draftDir {
-            for draft in Draft.load(from: URL(fileURLWithPath: drafts)) {
-                kept.formUnion(draft.request.images)
-            }
-        }
-        PromptImages.sweep(folder, keeping: kept)
+        guard !isWorking, let doctor,
+            let drafts = Draft.images(in: URL(fileURLWithPath: doctor.draftDir))
+        else { return }
+        PromptImages.sweep(URL(fileURLWithPath: doctor.imageDir), keeping: drafts.union(request.images))
     }
 
     /// Asks the bridge for the issue reference in the prompt, shortly after typing stops.
@@ -1007,7 +1005,16 @@ public final class AppModel {
     /// it, and saving that makes a new draft. When the draft can't be moved to the Trash, it
     /// stays where it is and the status line says why, since deleting it for good would lose a
     /// prompt you expected to get back from the Trash.
+    ///
+    /// The draft's images aren't in its file, so they don't go to the Trash with it. They're held
+    /// in the image folder for as long as the Trash usually keeps a file, so that a draft you put
+    /// back still has them. They're held before the draft is moved, so that no sweep can come
+    /// in between and delete them.
     public func delete(_ draft: Draft) {
+        if let folder = imageFolder {
+            try? PromptImages.hold(
+                draft.request.images, in: folder, until: .now + PromptImages.trashedDraftLife)
+        }
         do {
             try discardDraft(draft.url)
             draftProblem = nil

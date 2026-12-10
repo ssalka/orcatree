@@ -189,9 +189,11 @@ without changing it.
 Once a run from a draft has started Claude, the draft is deleted, because the run's prompt file
 has the prompt now. A dry run or a failed run keeps it. To delete one yourself, use the `delete`
 key that shows when the pointer is over it, and the draft goes to the Trash. Each draft is a JSON
-file in `~/.local/state/orcatree/drafts`. Its images aren't in the file, so they're deleted along
-with the draft. If you put a draft back from the Trash, its images show as missing, and a run
-would stop on them until you take them off.
+file in `~/.local/state/orcatree/drafts`. Its images aren't in the file, so they don't go to the
+Trash with it. They stay in the app's image folder for 30 days instead, which is how long Finder
+keeps a file in the Trash when it empties the Trash on its own. If you put the draft back within
+that time, it still has its images. After that, they show as missing, and a run would stop on
+them until you take them off.
 
 ## What a run does
 

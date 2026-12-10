@@ -71,17 +71,76 @@ public enum PromptImages {
         return CGImageSourceCreateThumbnailAtIndex(image, 0, options as CFDictionary)
     }
 
-    /// Deletes the files in `folder` that none of the paths in `kept` names. Each copy has a name
-    /// of its own, so the names are what's compared.
-    public static func sweep(_ folder: URL, keeping kept: Set<String>) {
+    /// How long the images of a draft that went to the Trash are held. When Finder is set to
+    /// empty the Trash on its own, this is how long a file stays there. The app can't look in the
+    /// Trash without Full Disk Access, so it can't tell when the draft is really gone.
+    public static let trashedDraftLife: TimeInterval = 30 * 24 * 60 * 60
+
+    /// Keeps the images in `folder` that `images` names until `date`, even when nothing has them.
+    /// When a draft goes to the Trash, its images are held like this, so that putting it back
+    /// brings back a draft whose images are still there. What's held is listed in a hidden file
+    /// in `folder`.
+    public static func hold(_ images: [String], in folder: URL, until date: Date) throws {
+        guard !images.isEmpty else { return }
+        var held = try readHeld(in: folder)
+        for name in images.map({ URL(fileURLWithPath: $0).lastPathComponent }) {
+            held[name] = max(held[name] ?? date, date)
+        }
+        try writeHeld(held, in: folder)
+    }
+
+    /// Deletes the files in `folder` that none of the paths in `kept` names, and that aren't held.
+    /// Each copy has a name of its own, so the names are what's compared. When the list of what's
+    /// held can't be read, nothing is deleted.
+    public static func sweep(_ folder: URL, keeping kept: Set<String>, now: Date = .now) {
         let files = FileManager.default
         guard let urls = try? files.contentsOfDirectory(
-            at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
+            at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]),
+            let held = try? readHeld(in: folder)
         else { return }
-        let names = Set(kept.map { URL(fileURLWithPath: $0).lastPathComponent })
-        for url in urls where !names.contains(url.lastPathComponent) {
+        let stillHeld = held.filter { $0.value > now }
+        let names = Set(kept.map { URL(fileURLWithPath: $0).lastPathComponent }).union(stillHeld.keys)
+        var present = Set<String>()
+        for url in urls {
             guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { continue }
-            try? files.removeItem(at: url)
+            if names.contains(url.lastPathComponent) {
+                present.insert(url.lastPathComponent)
+            } else {
+                try? files.removeItem(at: url)
+            }
         }
+        // What has run out, or is gone, comes off the list.
+        let remaining = stillHeld.filter { present.contains($0.key) }
+        if remaining != held { try? writeHeld(remaining, in: folder) }
+    }
+
+    /// The images that are held, by name, with the time each is held until.
+    private static func readHeld(in folder: URL) throws -> [String: Date] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: heldFile(in: folder))
+        } catch CocoaError.fileReadNoSuchFile {
+            return [:]
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return try decoder.decode([String: Date].self, from: data)
+    }
+
+    private static func writeHeld(_ held: [String: Date], in folder: URL) throws {
+        let file = heldFile(in: folder)
+        if held.isEmpty {
+            try? FileManager.default.removeItem(at: file)
+            return
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(held).write(to: file, options: .atomic)
+    }
+
+    private static func heldFile(in folder: URL) -> URL {
+        folder.appendingPathComponent(".held.json")
     }
 }

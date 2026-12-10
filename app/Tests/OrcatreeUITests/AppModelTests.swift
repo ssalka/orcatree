@@ -836,8 +836,10 @@ final class AppModelTests: XCTestCase {
         URL(fileURLWithPath: world.environment["XDG_STATE_HOME"]!).appendingPathComponent("orcatree/images")
     }
 
+    /// The images in the folder, leaving out the hidden list of what's held.
     private func imagesInFolder() -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: imageFolder.path)) ?? []).sorted()
+        ((try? FileManager.default.contentsOfDirectory(atPath: imageFolder.path)) ?? [])
+            .filter { !$0.hasPrefix(".") }.sorted()
     }
 
     func testDroppedImagesAreCopiedAndTheRunPassesThemToClaude() async throws {
@@ -904,12 +906,59 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.request.images, [])
         XCTAssertTrue(FileManager.default.fileExists(atPath: image))
 
-        model.delete(draft)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: image))
-
         // Clearing the prompt deletes the images it had, too.
         model.addImages([.data(try png())])
-        XCTAssertEqual(imagesInFolder().count, 1)
+        XCTAssertEqual(imagesInFolder().count, 2)
+        model.newPrompt()
+        XCTAssertEqual(imagesInFolder(), [URL(fileURLWithPath: image).lastPathComponent])
+    }
+
+    func testADraftPutBackFromTheTrashStillHasItsImages() async throws {
+        let model = await startedModel()
+        var trashed: [URL: Data] = [:]
+        model.discardDraft = {
+            trashed[$0] = try Data(contentsOf: $0)
+            try FileManager.default.removeItem(at: $0)
+        }
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.addImages([.data(try png())])
+        let image = try XCTUnwrap(model.request.images.first)
+        model.saveDraft()
+        let draft = try XCTUnwrap(model.drafts.first)
+
+        // Deleting the draft sweeps the image folder, and the image is held for the draft.
+        model.delete(draft)
+        XCTAssertEqual(model.drafts, [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: image))
+
+        try XCTUnwrap(trashed[draft.url]).write(to: draft.url)
+        model.loadDrafts()
+        XCTAssertEqual(model.drafts.map(\.request.images), [[image]])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: image))
+    }
+
+    func testADraftThatCantBeReadKeepsEveryImage() async throws {
+        let model = await startedModel()
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix it"
+        model.addImages([.data(try png())])
+        model.saveDraft()
+        let image = try XCTUnwrap(model.drafts.first?.request.images.first)
+        // A draft a newer version wrote, say, which this one can't read.
+        let folder = URL(fileURLWithPath: try XCTUnwrap(model.doctor?.draftDir))
+        let draftFile = try XCTUnwrap(model.drafts.first?.url)
+        try Data("{\"images\": 7}".utf8).write(to: draftFile)
+
+        model.addImages([.data(try png())])
+        model.newPrompt()
+        XCTAssertEqual(imagesInFolder().count, 2)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: image))
+
+        // Once every draft reads again, the images none of them has go.
+        try FileManager.default.removeItem(at: draftFile)
+        _ = try Draft.save(RunRequest(), in: folder)
+        model.addImages([.data(try png())])
         model.newPrompt()
         XCTAssertEqual(imagesInFolder(), [])
     }
