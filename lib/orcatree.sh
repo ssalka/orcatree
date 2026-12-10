@@ -333,9 +333,13 @@ make_run_dir() {
 }
 
 # end_run: runs when the script exits. When haiku is still naming the branch, which happens when
-# a signal ends the script, it's stopped, and the temp dir is removed.
+# a signal ends the script, it's stopped, and the temp dir is removed. So is a prompt file that
+# was claimed but never written, with its images, so that the session's name is free again.
 end_run() {
   [ -n "$naming_pid" ] && kill "$naming_pid" 2>/dev/null
+  if [ -n "$claimed_prompt_file" ] && [ "$prompt_written" != 1 ]; then
+    rm -rf "$claimed_prompt_file" "${claimed_prompt_file%.md}"
+  fi
   rm -rf "$run_dir"
 }
 
@@ -911,19 +915,23 @@ live_session_names() {
 }
 
 # name_session: <prefix>-<key> with an issue key, <prefix>-<slug> without, at most 40 characters.
-# When a live session has the name, try -2, -3 and so on: Claude would otherwise add its own
-# random suffix, and numbered names are easier to type when one session messages another.
+# When the name is taken, try -2, -3 and so on: Claude would otherwise add its own random suffix,
+# and numbered names are easier to type when one session messages another. A live session takes
+# a name, and so does an earlier run's prompt file or image folder. The session that run started
+# can still be resumed, and what it was given mustn't be replaced under it. Another run may also
+# be setting up under the name, with its prompt file claimed and no Claude yet.
 name_session() {
-  local base taken candidate suffix n=2
+  local base live candidate suffix n=2
   if [ -n "$issue_key" ]; then
     base=$prefix-$(lower "$issue_key")
   else
     base=$prefix-$branch_slug
   fi
   base=$(fit_name "$base" 40)
-  taken=$'\n'$(live_session_names)$'\n'
+  live=$'\n'$(live_session_names)$'\n'
   candidate=$base
-  while [[ $taken == *$'\n'"$candidate"$'\n'* ]]; do
+  while [[ $live == *$'\n'"$candidate"$'\n'* ]] || [ -e "$(prompt_dir)/$candidate.md" ] ||
+    [ -e "$(prompt_dir)/$candidate" ]; do
     suffix=-$n
     candidate=$(fit_name "$base" $((40 - ${#suffix})))$suffix
     n=$((n + 1))
@@ -931,6 +939,25 @@ name_session() {
   session=$candidate
   prompt_file=$(prompt_dir)/$session.md
   name_images
+}
+
+claimed_prompt_file='' prompt_written=0
+
+# claim_session: create the session's prompt file, empty, so that no other run picks the same
+# name while this one sets up. When another run has created it since name_session picked the
+# name, the session is named again. If the run fails before the prompt is written, end_run
+# removes the file, along with any images copied for it, and the name is free again.
+claim_session() {
+  local dir=${prompt_file%/*} tries=1
+  mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ] ||
+    fail prompt_file_failed "couldn't make $(tildify "$dir") for the prompt file"
+  # With noclobber, the file is only created when it isn't there yet.
+  until (set -C && : >"$prompt_file") 2>/dev/null; do
+    [ "$tries" -lt 10 ] || fail prompt_file_failed "couldn't create $(tildify "$prompt_file")"
+    tries=$((tries + 1))
+    name_session
+  done
+  claimed_prompt_file=$prompt_file
 }
 
 # name_images: work out where the run copies each --image. The copies go in a folder named after
@@ -990,8 +1017,6 @@ worktree_path='' terminal_handle=''
 # pass `claude --name`, and it would name the worktree itself. The path and branch come from
 # Orca's reply, because Orca adds a numeric suffix when a branch name is taken.
 create_worktree() {
-  mkdir -p "${prompt_file%/*}" 2>/dev/null && [ -w "${prompt_file%/*}" ] ||
-    fail prompt_file_failed "couldn't make $(tildify "${prompt_file%/*}") for the prompt file"
   build_commands '<worktree path>'
   orca_asked_to_create=1
   orca_call "${worktree_cmd[@]}" || fail worktree_create_failed "orca worktree create failed: $orca_error"
@@ -1021,10 +1046,7 @@ stage_images() {
 # and the images stay, so a session can be restarted later with the same prompt.
 write_prompt_file() {
   local dir=${prompt_file%.md}
-  # A session's name can come back once the session has ended, and its folder may still hold the
-  # images of the earlier run, so those go first. The new images are already in the temp dir,
-  # because one of them can be from this same folder when an earlier prompt is run again.
-  rm -rf "$dir"
+  # claim_session made sure no earlier run has this folder, so it's this run's alone.
   if [ ${#image_files[@]} -gt 0 ]; then
     mkdir -p "$dir" && cp "$run_dir/images/"* "$dir/" ||
       fail prompt_file_failed "couldn't copy the images to $(tildify "$dir")"
@@ -1036,6 +1058,7 @@ write_prompt_file() {
       printf '%s\n' "${image_files[@]}"
     fi
   } >"$prompt_file" || fail prompt_file_failed "couldn't write $(tildify "$prompt_file")"
+  prompt_written=1
 }
 
 # include_paths: the .worktreeinclude entries Orca copies into a new worktree, one per line. Orca
@@ -1173,6 +1196,7 @@ plan_run() {
 # create_run: carry out what plan_run worked out. It creates the worktree, waits for Orca to set
 # it up and starts Claude in it.
 create_run() {
+  claim_session
   step worktree
   stage_images
   create_worktree

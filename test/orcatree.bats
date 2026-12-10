@@ -1142,23 +1142,46 @@ $folder/2.jpg" ]
   [ ! -e "$XDG_STATE_HOME/orcatree" ]
 }
 
-@test "a session name that comes back replaces the images of the earlier run" {
-  local folder=$XDG_STATE_HOME/orcatree/prompts/lead-eng-812
+@test "an earlier run's prompt file takes its session's name, so its prompt and images stay" {
+  local prompts=$XDG_STATE_HOME/orcatree/prompts
   printf 'first' >"$ROOT/first.png"
   printf 'second' >"$ROOT/second.gif"
   run orcatree --image "$ROOT/first.png" --image "$ROOT/second.gif" 'Fix ENG-812'
   [ "$status" -eq 0 ]
 
-  # The earlier run's image can go in again, though its folder is replaced.
-  run orcatree --image "$folder/2.gif" 'Fix ENG-812'
+  # The earlier run's image can go in again, and the new run's copy goes in a folder of its own.
+  run --separate-stderr orcatree --json --image "$prompts/lead-eng-812/2.gif" 'Fix ENG-812 again'
   [ "$status" -eq 0 ]
-  [ "$(ls "$folder")" = 1.gif ]
-  [ "$(cat "$folder/1.gif")" = second ]
+  jq -e '.session == "lead-eng-812-2"' <<<"$output"
+  [ "$(ls "$prompts/lead-eng-812")" = $'1.png\n2.gif' ]
+  [ "$(cat "$prompts/lead-eng-812-2/1.gif")" = second ]
+  [ "$(head -n 1 "$prompts/lead-eng-812.md")" = 'Fix ENG-812' ]
 
-  run orcatree 'Fix ENG-812'
-  [ "$status" -eq 0 ]
-  [ ! -e "$folder" ]
-  [ "$(cat "$folder.md")" = 'Fix ENG-812' ]
+  run dry 'Fix ENG-812'
+  jq -e '.session == "lead-eng-812-3"' <<<"$output"
+}
+
+@test "a run that's setting up takes its session's name before Claude starts" {
+  # Its prompt file is there, empty, from the moment it starts to create anything.
+  mkdir -p "$XDG_STATE_HOME/orcatree/prompts"
+  : >"$XDG_STATE_HOME/orcatree/prompts/lead-eng-812.md"
+  run dry 'Fix ENG-812'
+  jq -e '.session == "lead-eng-812-2"' <<<"$output"
+
+  # A folder of images left on its own takes the name too.
+  rm "$XDG_STATE_HOME/orcatree/prompts/lead-eng-812.md"
+  mkdir "$XDG_STATE_HOME/orcatree/prompts/lead-eng-812"
+  run dry 'Fix ENG-812'
+  jq -e '.session == "lead-eng-812-2"' <<<"$output"
+}
+
+@test "a run that fails before its prompt is written frees the session's name" {
+  printf 'shot' >"$ROOT/shot.png"
+  FAKE_ORCA_FAIL='worktree create' run orcatree --image "$ROOT/shot.png" 'Fix ENG-812'
+  [ "$status" -eq 1 ]
+  [ -z "$(ls "$XDG_STATE_HOME/orcatree/prompts")" ]
+  run dry 'Fix ENG-812'
+  jq -e '.session == "lead-eng-812"' <<<"$output"
 }
 
 @test "a failed worktree create exits 1 without starting Claude" {

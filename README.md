@@ -274,8 +274,11 @@ would break subscription logins.
 
 **Sessions** are named `<prefix>-<key>` when there's an issue key and `<prefix>-<slug>` when there
 isn't. The prefix comes from the mode, and it's `lead` when there's no mode. With `--skill` it's the
-skill's name. Names are cut to 40 characters at a word. When a running Claude session already has
-the name, `-2`, `-3` and so on are tried. Session files left behind by sessions that have exited
+skill's name. Names are cut to 40 characters at a word. When the name is taken, `-2`, `-3` and so
+on are tried. A running Claude session takes its name, and so does an earlier run's prompt file
+or image folder: that session can still be resumed, and a new run would otherwise replace what it
+was given. As a run starts to create things, it creates its prompt file, so a second run started
+a moment later doesn't pick the same name. Session files left behind by sessions that have exited
 don't count. Claude would otherwise add its own random suffix (`manager-lucky-dragonfly`), and
 numbered names are easier to type when one session messages another.
 
