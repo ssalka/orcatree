@@ -22,6 +22,7 @@ final class DraftTests: XCTestCase {
         request.base = "main"
         request.model = "sonnet"
         request.effort = "high"
+        request.images = ["/s/images/a.png", "/s/images/b.jpeg"]
         request.background = true
         request.parent = Worktree(id: "r::/w/feature-x", path: "/w/feature-x", name: "Feature X", branch: "feature-x")
         return request
@@ -87,5 +88,26 @@ final class DraftTests: XCTestCase {
 
         XCTAssertEqual(Draft.load(from: folder).map(\.request.prompt), ["new", "old"])
         XCTAssertEqual(Draft.load(from: folder.appendingPathComponent("missing")), [])
+    }
+
+    func testTheDraftsImagesAreUnknownWhenADraftCantBeRead() throws {
+        _ = try Draft.save(fullRequest(), in: folder)
+        var other = RunRequest()
+        other.images = ["/s/images/c.png", "/s/images/a.png"]
+        _ = try Draft.save(other, in: folder)
+        try "{}".write(to: folder.appendingPathComponent("notes.txt"), atomically: true, encoding: .utf8)
+        XCTAssertEqual(Draft.images(in: folder), ["/s/images/a.png", "/s/images/b.jpeg", "/s/images/c.png"])
+        // Before the first draft is saved, there's no folder and no images.
+        XCTAssertEqual(Draft.images(in: folder.appendingPathComponent("missing")), [])
+
+        // A draft that doesn't read, such as one a newer version wrote, may have images too.
+        try "not json".write(to: folder.appendingPathComponent("broken.json"), atomically: true, encoding: .utf8)
+        XCTAssertNil(Draft.images(in: folder))
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("broken.json"))
+
+        // So may the drafts in a folder that can't be listed.
+        try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
+        XCTAssertNil(Draft.images(in: folder))
     }
 }

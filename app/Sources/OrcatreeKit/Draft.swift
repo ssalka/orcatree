@@ -19,20 +19,45 @@ public struct Draft: Identifiable, Equatable, Sendable {
 
     /// The drafts in `directory`, newest first. A file that doesn't read as a draft is skipped.
     public static func load(from directory: URL) -> [Draft] {
+        scan(directory).drafts
+    }
+
+    /// Every image the drafts in `directory` have. When a draft's file can't be read, or the
+    /// folder can't be listed, this is nil: the images only that draft has would look unused.
+    /// There are no drafts until the first is saved, so a folder that isn't there has none.
+    public static func images(in directory: URL) -> Set<String>? {
+        let scan = scan(directory)
+        guard scan.complete else { return nil }
+        return Set(scan.drafts.flatMap(\.request.images))
+    }
+
+    /// The drafts that could be read, and whether that was all of them.
+    private static func scan(_ directory: URL) -> (drafts: [Draft], complete: Bool) {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey]
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
-        else { return [] }
+        let urls: [URL]
+        do {
+            urls = try FileManager.default.contentsOfDirectory(
+                at: directory, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+        } catch CocoaError.fileReadNoSuchFile {
+            return ([], true)
+        } catch {
+            return ([], false)
+        }
+        var complete = true
         let found: [Draft] = urls.compactMap { url in
             guard url.pathExtension == "json",
-                let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true,
-                let data = try? Data(contentsOf: url),
-                let contents = try? JSONDecoder().decode(Contents.self, from: data)
+                let values = try? url.resourceValues(forKeys: keys), values.isRegularFile == true
             else { return nil }
+            guard let data = try? Data(contentsOf: url),
+                let contents = try? JSONDecoder().decode(Contents.self, from: data)
+            else {
+                complete = false
+                return nil
+            }
             return Draft(
                 url: url, request: contents.request, saved: values.contentModificationDate ?? .distantPast)
         }
-        return found.sorted { $0.saved > $1.saved }
+        return (found.sorted { $0.saved > $1.saved }, complete)
     }
 
     /// Writes the request to the file of the draft it replaces, or to a new file in `directory`
@@ -58,6 +83,7 @@ public struct Draft: Identifiable, Equatable, Sendable {
         var base: String?
         var model: String?
         var effort: String?
+        var images: [String]?
         var background: Bool?
         var parent: Worktree?
 
@@ -72,6 +98,7 @@ public struct Draft: Identifiable, Equatable, Sendable {
             base = request.base.nonEmpty
             model = request.model.nonEmpty
             effort = request.effort.nonEmpty
+            images = request.images.isEmpty ? nil : request.images
             background = request.background ? true : nil
             parent = request.parent
         }
@@ -86,6 +113,7 @@ public struct Draft: Identifiable, Equatable, Sendable {
             request.base = base ?? ""
             request.model = model ?? ""
             request.effort = effort ?? ""
+            request.images = images ?? []
             request.background = background ?? false
             request.parent = parent
             return request

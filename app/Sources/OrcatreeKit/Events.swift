@@ -37,11 +37,13 @@ public struct Doctor: Decodable, Equatable, Sendable {
     public var promptDir: String
     /// Where the app keeps its drafts, next to the prompt files.
     public var draftDir: String
+    /// Where the app keeps the images dropped or pasted on its prompt, until a run copies them.
+    public var imageDir: String
     public var defaultProject: String?
 
     public init(
         version: String, dependencies: [Dependency], orca: OrcaState, userConfig: String,
-        promptDir: String, draftDir: String, defaultProject: String? = nil
+        promptDir: String, draftDir: String, imageDir: String, defaultProject: String? = nil
     ) {
         self.version = version
         self.dependencies = dependencies
@@ -49,6 +51,7 @@ public struct Doctor: Decodable, Equatable, Sendable {
         self.userConfig = userConfig
         self.promptDir = promptDir
         self.draftDir = draftDir
+        self.imageDir = imageDir
         self.defaultProject = defaultProject
     }
 

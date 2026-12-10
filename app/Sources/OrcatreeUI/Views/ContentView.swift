@@ -187,12 +187,19 @@ private struct ControlsColumn: View {
                 Button("clear") {
                     model.newPrompt()
                 }
-                .disabled(model.request.prompt.isEmpty && model.request.issue.isEmpty && model.request.branch.isEmpty)
+                .disabled(
+                    model.request.prompt.isEmpty && model.request.issue.isEmpty && model.request.branch.isEmpty
+                        && model.request.images.isEmpty)
             }
             .buttonStyle(KeyStyle(kind: .text, height: 22))
             .frame(height: 24)
-            PromptEditor(text: $model.request.prompt, problem: model.problemField == .prompt)
+            PromptEditor(
+                text: $model.request.prompt, images: model.request.images,
+                problem: model.problemField == .prompt,
+                addImages: { model.addImages($0.sources, failed: $0.failed) },
+                removeImage: { model.removeImage($0) })
                 .frame(minHeight: 120, maxHeight: .infinity)
+                .help("--image: drop or paste images here, and Claude sees them with the prompt")
         }
     }
 

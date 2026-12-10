@@ -44,7 +44,7 @@ final class EventTests: XCTestCase {
 
     func testTheDoctorNamesTheFirstProblem() throws {
         let line = try BridgeLine(
-            json: #"{"event":"doctor","version":"0.1.0","dependencies":[{"name":"orca","path":"/bin/orca","problem":null},{"name":"jq","path":null,"problem":"jq isn't on PATH"}],"orca":"unknown","userConfig":"/c","promptDir":"/p","draftDir":"/d","defaultProject":null}"#)
+            json: #"{"event":"doctor","version":"0.1.0","dependencies":[{"name":"orca","path":"/bin/orca","problem":null},{"name":"jq","path":null,"problem":"jq isn't on PATH"}],"orca":"unknown","userConfig":"/c","promptDir":"/p","draftDir":"/d","imageDir":"/i","defaultProject":null}"#)
         guard case .doctor(let doctor) = line.event else { return XCTFail("not a doctor") }
         XCTAssertEqual(doctor.problem, "jq isn't on PATH")
         XCTAssertEqual(doctor.orca, .unknown)

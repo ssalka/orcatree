@@ -33,7 +33,7 @@ readonly ORCATREE_VERSION=0.3.1
 readonly REQUIRED_COMMANDS='orca claude jq git'
 
 # Flags orcatree defines itself. A mode can't have one of these names.
-readonly BUILTIN_FLAGS='project skill issue branch base model effort bg child dry-run json help version'
+readonly BUILTIN_FLAGS='project skill issue branch base model effort image bg child dry-run json help version'
 
 # The jq program that checks a config file, converted to JSON by yq, against the schema. It prints
 # every problem it finds, joined with "; ", or nothing when the file is fine.
@@ -75,6 +75,7 @@ opt_project='' opt_skill='' opt_issue='' opt_branch='' opt_base='' opt_effort=''
 opt_model=opus # a Claude Code alias, which stands for that family's latest model
 opt_bg=0 opt_child=0 opt_dry_run=0 opt_json=0 opt_help=0 opt_version=0
 mode_flags=() # --<name> flags that aren't built in. Each one has to name a mode.
+opt_images=() # the --image files, in the order they were given
 prompt=''
 prompt_given=0 # 1 when the prompt came from arguments, which always win over stdin
 prompt_assigned=0 # 1 when --issue came without a prompt, so the run wrote one
@@ -251,7 +252,7 @@ parse_args() {
       *) flag=$arg value='' inline=0 ;;
     esac
     case $flag in
-      --project | --skill | --issue | --branch | --base | --model | --effort)
+      --project | --skill | --issue | --branch | --base | --model | --effort | --image)
         if [ "$inline" = 0 ]; then
           [ $# -gt 0 ] || fail usage "$flag needs a value"
           value=$1
@@ -271,6 +272,7 @@ parse_args() {
             esac
             ;;
           --effort) opt_effort=$value ;;
+          --image) opt_images+=("$value") ;;
         esac
         ;;
       -h | --help | --bg | --child | --dry-run | --json | --version)
@@ -331,9 +333,13 @@ make_run_dir() {
 }
 
 # end_run: runs when the script exits. When haiku is still naming the branch, which happens when
-# a signal ends the script, it's stopped, and the temp dir is removed.
+# a signal ends the script, it's stopped, and the temp dir is removed. So is a prompt file that
+# was claimed but never written, with its images, so that the session's name is free again.
 end_run() {
   [ -n "$naming_pid" ] && kill "$naming_pid" 2>/dev/null
+  if [ -n "$claimed_prompt_file" ] && [ "$prompt_written" != 1 ]; then
+    rm -rf "$claimed_prompt_file" "${claimed_prompt_file%.md}"
+  fi
   rm -rf "$run_dir"
 }
 
@@ -682,6 +688,21 @@ check_options() {
   if [ "$opt_child" = 1 ] && ! find_current_worktree; then
     fail usage "--child nests the new worktree under the one you're in, but you aren't in an Orca worktree"
   fi
+  check_images
+}
+
+# check_images: each --image has to be a file that can be read, of a kind Claude's Read tool shows
+# as an image.
+check_images() {
+  local image
+  for image in ${opt_images[@]+"${opt_images[@]}"}; do
+    [ -f "$image" ] && [ -r "$image" ] ||
+      fail image_not_found "--image \"$image\" isn't a file you can read"
+    case $(lower "${image##*.}") in
+      png | jpg | jpeg | gif | webp) ;;
+      *) fail usage "--image \"$image\" isn't a PNG, JPEG, GIF or WebP file" ;;
+    esac
+  done
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -696,6 +717,7 @@ readonly NAMING_INSTRUCTIONS='You name git branches. The message is a task writt
 
 issue_key='' link_flag='' link_value=''
 branch_slug='' branch='' session='' prompt_file=''
+image_files=() # where the run copies each --image, in the same order
 worktree_cmd=() claude_cmd='' terminal_cmd=()
 
 is_ignored_key() {
@@ -893,25 +915,62 @@ live_session_names() {
 }
 
 # name_session: <prefix>-<key> with an issue key, <prefix>-<slug> without, at most 40 characters.
-# When a live session has the name, try -2, -3 and so on: Claude would otherwise add its own
-# random suffix, and numbered names are easier to type when one session messages another.
+# When the name is taken, try -2, -3 and so on: Claude would otherwise add its own random suffix,
+# and numbered names are easier to type when one session messages another. A live session takes
+# a name, and so does an earlier run's prompt file or image folder. The session that run started
+# can still be resumed, and what it was given mustn't be replaced under it. Another run may also
+# be setting up under the name, with its prompt file claimed and no Claude yet.
 name_session() {
-  local base taken candidate suffix n=2
+  local base live candidate suffix n=2
   if [ -n "$issue_key" ]; then
     base=$prefix-$(lower "$issue_key")
   else
     base=$prefix-$branch_slug
   fi
   base=$(fit_name "$base" 40)
-  taken=$'\n'$(live_session_names)$'\n'
+  live=$'\n'$(live_session_names)$'\n'
   candidate=$base
-  while [[ $taken == *$'\n'"$candidate"$'\n'* ]]; do
+  while [[ $live == *$'\n'"$candidate"$'\n'* ]] || [ -e "$(prompt_dir)/$candidate.md" ] ||
+    [ -e "$(prompt_dir)/$candidate" ]; do
     suffix=-$n
     candidate=$(fit_name "$base" $((40 - ${#suffix})))$suffix
     n=$((n + 1))
   done
   session=$candidate
   prompt_file=$(prompt_dir)/$session.md
+  name_images
+}
+
+claimed_prompt_file='' prompt_written=0
+
+# claim_session: create the session's prompt file, empty, so that no other run picks the same
+# name while this one sets up. When another run has created it since name_session picked the
+# name, the session is named again. If the run fails before the prompt is written, end_run
+# removes the file, along with any images copied for it, and the name is free again.
+claim_session() {
+  local dir=${prompt_file%/*} tries=1
+  mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ] ||
+    fail prompt_file_failed "couldn't make $(tildify "$dir") for the prompt file"
+  # With noclobber, the file is only created when it isn't there yet.
+  until (set -C && : >"$prompt_file") 2>/dev/null; do
+    [ "$tries" -lt 10 ] || fail prompt_file_failed "couldn't create $(tildify "$prompt_file")"
+    tries=$((tries + 1))
+    name_session
+  done
+  claimed_prompt_file=$prompt_file
+}
+
+# name_images: work out where the run copies each --image. The copies go in a folder named after
+# the session, next to its prompt file, and they're numbered in the order they were given:
+# prompts/grill-eng-812/1.png. They're copies so that the prompt file still works after the
+# originals have moved.
+name_images() {
+  local image n=0
+  image_files=()
+  for image in ${opt_images[@]+"${opt_images[@]}"}; do
+    n=$((n + 1))
+    image_files+=("${prompt_file%.md}/$n.$(lower "${image##*.}")")
+  done
 }
 
 # state_dir: print the folder orcatree keeps its state in: the prompt files, and the app's drafts.
@@ -958,8 +1017,6 @@ worktree_path='' terminal_handle=''
 # pass `claude --name`, and it would name the worktree itself. The path and branch come from
 # Orca's reply, because Orca adds a numeric suffix when a branch name is taken.
 create_worktree() {
-  mkdir -p "${prompt_file%/*}" 2>/dev/null && [ -w "${prompt_file%/*}" ] ||
-    fail prompt_file_failed "couldn't make $(tildify "${prompt_file%/*}") for the prompt file"
   build_commands '<worktree path>'
   orca_asked_to_create=1
   orca_call "${worktree_cmd[@]}" || fail worktree_create_failed "orca worktree create failed: $orca_error"
@@ -971,11 +1028,37 @@ create_worktree() {
     <<<"$orca_out")
 }
 
-# write_prompt_file: the session's first prompt, which is "/<skill> <prompt>" with a mode. The
-# file stays, so a session can be restarted later with the same prompt.
+# stage_images: copy the --image files into the temp dir, before the worktree is created, so that
+# a copy that fails leaves nothing behind. write_prompt_file moves them into place later.
+stage_images() {
+  local i=0 image
+  [ ${#opt_images[@]} -gt 0 ] || return 0
+  mkdir -p "$run_dir/images" || fail prompt_file_failed "couldn't make $run_dir/images"
+  for image in "${opt_images[@]}"; do
+    cp "$image" "$run_dir/images/${image_files[$i]##*/}" ||
+      fail prompt_file_failed "couldn't copy the image $(tildify "$image")"
+    i=$((i + 1))
+  done
+}
+
+# write_prompt_file: the session's first prompt, which is "/<skill> <prompt>" with a mode. When the
+# run has images, their copies are listed after it, and Claude reads them from there. The file
+# and the images stay, so a session can be restarted later with the same prompt.
 write_prompt_file() {
-  printf '%s\n' "${skill:+/$skill }$prompt" >"$prompt_file" ||
-    fail prompt_file_failed "couldn't write $(tildify "$prompt_file")"
+  local dir=${prompt_file%.md}
+  # claim_session made sure no earlier run has this folder, so it's this run's alone.
+  if [ ${#image_files[@]} -gt 0 ]; then
+    mkdir -p "$dir" && cp "$run_dir/images/"* "$dir/" ||
+      fail prompt_file_failed "couldn't copy the images to $(tildify "$dir")"
+  fi
+  {
+    printf '%s\n' "${skill:+/$skill }$prompt"
+    if [ ${#image_files[@]} -gt 0 ]; then
+      printf '\nAttached images:\n'
+      printf '%s\n' "${image_files[@]}"
+    fi
+  } >"$prompt_file" || fail prompt_file_failed "couldn't write $(tildify "$prompt_file")"
+  prompt_written=1
 }
 
 # include_paths: the .worktreeinclude entries Orca copies into a new worktree, one per line. Orca
@@ -1067,11 +1150,12 @@ result_json() {
   jq -n --arg project "$project_name" --arg mode "$mode_name" --arg skill "$skill" \
     --arg model "$opt_model" --arg issue "$issue_key" --arg branch "$branch" \
     --arg session "$session" --argjson worktree "$1" --arg terminal "$2" \
-    --arg prompt_file "$prompt_file" '
+    --arg prompt_file "$prompt_file" \
+    --argjson images "$(json_array ${image_files[@]+"${image_files[@]}"})" '
     def nullable: if . == "" then null else . end;
     {project: $project, mode: ($mode | nullable), skill: ($skill | nullable), model: $model,
       issue: ($issue | nullable), branch: $branch, session: $session, worktree: $worktree,
-      terminal: ($terminal | nullable), promptFile: $prompt_file}'
+      terminal: ($terminal | nullable), promptFile: $prompt_file, images: $images}'
 }
 
 # plan_json: print what a run would do, as --dry-run --json prints it: the result it would have,
@@ -1112,7 +1196,9 @@ plan_run() {
 # create_run: carry out what plan_run worked out. It creates the worktree, waits for Orca to set
 # it up and starts Claude in it.
 create_run() {
+  claim_session
   step worktree
+  stage_images
   create_worktree
   build_commands "$worktree_path"
   write_prompt_file

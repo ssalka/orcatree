@@ -20,6 +20,31 @@ final class PromptFileTests: XCTestCase {
         XCTAssertNil(entry("/etc/hosts is wrong").parts.skill)
     }
 
+    func testTheImagesListedAfterThePromptAreReadBack() {
+        let file = entry("""
+            /grill-me Rework the panel
+
+            on the upload page
+
+            Attached images:
+            /s/prompts/grill-eng-812/1.png
+            /s/prompts/grill-eng-812/2.jpg
+            """)
+        XCTAssertEqual(file.promptText, "/grill-me Rework the panel\n\non the upload page")
+        XCTAssertEqual(file.images, ["/s/prompts/grill-eng-812/1.png", "/s/prompts/grill-eng-812/2.jpg"])
+        let parts = file.parts
+        XCTAssertEqual(parts.skill, "grill-me")
+        XCTAssertEqual(parts.prompt, "Rework the panel\n\non the upload page")
+        XCTAssertEqual(parts.images, file.images)
+    }
+
+    func testAPromptThatSaysAttachedImagesItselfStaysWhole() {
+        let text = "Fix the upload page\n\nAttached images:\nthe two from yesterday"
+        XCTAssertEqual(entry(text).promptText, text)
+        XCTAssertEqual(entry(text).images, [])
+        XCTAssertEqual(entry("Fix it").parts.images, [])
+    }
+
     func testTheRestartCommandIsTheOneTheLibraryLaunches() {
         XCTAssertEqual(
             entry("x").restartCommand, #"claude --name grill-eng-812 -- "$(cat /p/grill-eng-812.md)""#)
@@ -35,6 +60,9 @@ final class PromptFileTests: XCTestCase {
             try FileManager.default.setAttributes(
                 [.modificationDate: Date(timeIntervalSinceNow: -age)], ofItemAtPath: url.path)
         }
+        // A run's images are in a folder named after its session, which isn't a prompt file.
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent("new"), withIntermediateDirectories: true)
         let found = PromptFile.load(from: folder)
         XCTAssertEqual(found.map(\.session), ["new", "old"])
         XCTAssertEqual(found.first?.text, "prompt of new")

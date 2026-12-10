@@ -945,7 +945,7 @@ Would run:
     project: "pied-piper", mode: null, skill: null, model: "opus", issue: null,
     branch: "weissman-score-panel", session: "lead-weissman-score-panel",
     worktree: null, terminal: null,
-    promptFile: "'"$XDG_STATE_HOME"'/orcatree/prompts/lead-weissman-score-panel.md",
+    promptFile: "'"$XDG_STATE_HOME"'/orcatree/prompts/lead-weissman-score-panel.md", images: [],
     dryRun: true, commands: .commands}' <<<"$output"
 }
 
@@ -1053,7 +1053,7 @@ json_array() {
       id: "r-pied-piper::\($root)/workspaces/eng-812-weissman-score-panel",
       path: "\($root)/workspaces/eng-812-weissman-score-panel"},
     terminal: "term_fake-1",
-    promptFile: "\($state)/orcatree/prompts/lead-eng-812.md"}' <<<"$output"
+    promptFile: "\($state)/orcatree/prompts/lead-eng-812.md", images: []}' <<<"$output"
 }
 
 @test "the branch comes from Orca's reply, which adds a suffix when the name is taken" {
@@ -1088,6 +1088,100 @@ json_array() {
 @test "the prompt file stays after the run" {
   run orcatree 'Fix ENG-812'
   [ -f "$XDG_STATE_HOME/orcatree/prompts/lead-eng-812.md" ]
+}
+
+@test "--image copies each image next to the prompt file, and the prompt lists the copies" {
+  both_configs
+  printf 'one' >"$ROOT/elsewhere/Screen Shot.PNG"
+  printf 'two' >"$ROOT/elsewhere/mock.jpg"
+  run --separate-stderr orcatree --json --grill --image "$ROOT/elsewhere/Screen Shot.PNG" \
+    --image="$ROOT/elsewhere/mock.jpg" 'Fix ENG-812'
+  [ "$status" -eq 0 ]
+  local folder=$XDG_STATE_HOME/orcatree/prompts/grill-eng-812
+  jq -e --arg folder "$folder" '.images == [$folder + "/1.png", $folder + "/2.jpg"]' <<<"$output"
+  [ "$(cat "$folder/1.png")" = one ]
+  [ "$(cat "$folder/2.jpg")" = two ]
+  [ "$(cat "$folder.md")" = "/grill-hard Fix ENG-812
+
+Attached images:
+$folder/1.png
+$folder/2.jpg" ]
+}
+
+@test "a relative --image is read from the folder you're in" {
+  printf 'shot' >shot.png
+  run orcatree --image shot.png 'Fix ENG-812'
+  [ "$status" -eq 0 ]
+  [ "$(cat "$XDG_STATE_HOME/orcatree/prompts/lead-eng-812/1.png")" = shot ]
+}
+
+@test "an --image that can't be read stops the run before anything is created" {
+  run --separate-stderr orcatree --json --image "$ROOT/gone.png" 'Fix it'
+  [ "$status" -eq 2 ]
+  jq -e --arg path "$ROOT/gone.png" '.error == {code: "image_not_found",
+    message: "--image \"\($path)\" isn'"'"'t a file you can read"}' <<<"$output"
+  [ -z "$(orca_calls 'worktree create')" ]
+}
+
+@test "an --image that isn't a PNG, JPEG, GIF or WebP is a usage error" {
+  printf 'pdf' >"$ROOT/notes.pdf"
+  run --separate-stderr orcatree --json --image "$ROOT/notes.pdf" 'Fix it'
+  [ "$status" -eq 2 ]
+  jq -e --arg path "$ROOT/notes.pdf" '.error == {code: "usage",
+    message: "--image \"\($path)\" isn'"'"'t a PNG, JPEG, GIF or WebP file"}' <<<"$output"
+}
+
+@test "a dry run says where the images would go, and copies nothing" {
+  printf 'webp' >"$ROOT/a.webp"
+  run --separate-stderr orcatree --dry-run --image "$ROOT/a.webp" 'Fix ENG-812'
+  [ "$status" -eq 0 ]
+  [[ $output == *$'\nimage     ~/.local/state/orcatree/prompts/lead-eng-812/1.webp\n'* ]]
+  run dry --image "$ROOT/a.webp" 'Fix ENG-812'
+  jq -e --arg state "$XDG_STATE_HOME" \
+    '.images == [$state + "/orcatree/prompts/lead-eng-812/1.webp"]' <<<"$output"
+  [ ! -e "$XDG_STATE_HOME/orcatree" ]
+}
+
+@test "an earlier run's prompt file takes its session's name, so its prompt and images stay" {
+  local prompts=$XDG_STATE_HOME/orcatree/prompts
+  printf 'first' >"$ROOT/first.png"
+  printf 'second' >"$ROOT/second.gif"
+  run orcatree --image "$ROOT/first.png" --image "$ROOT/second.gif" 'Fix ENG-812'
+  [ "$status" -eq 0 ]
+
+  # The earlier run's image can go in again, and the new run's copy goes in a folder of its own.
+  run --separate-stderr orcatree --json --image "$prompts/lead-eng-812/2.gif" 'Fix ENG-812 again'
+  [ "$status" -eq 0 ]
+  jq -e '.session == "lead-eng-812-2"' <<<"$output"
+  [ "$(ls "$prompts/lead-eng-812")" = $'1.png\n2.gif' ]
+  [ "$(cat "$prompts/lead-eng-812-2/1.gif")" = second ]
+  [ "$(head -n 1 "$prompts/lead-eng-812.md")" = 'Fix ENG-812' ]
+
+  run dry 'Fix ENG-812'
+  jq -e '.session == "lead-eng-812-3"' <<<"$output"
+}
+
+@test "a run that's setting up takes its session's name before Claude starts" {
+  # Its prompt file is there, empty, from the moment it starts to create anything.
+  mkdir -p "$XDG_STATE_HOME/orcatree/prompts"
+  : >"$XDG_STATE_HOME/orcatree/prompts/lead-eng-812.md"
+  run dry 'Fix ENG-812'
+  jq -e '.session == "lead-eng-812-2"' <<<"$output"
+
+  # A folder of images left on its own takes the name too.
+  rm "$XDG_STATE_HOME/orcatree/prompts/lead-eng-812.md"
+  mkdir "$XDG_STATE_HOME/orcatree/prompts/lead-eng-812"
+  run dry 'Fix ENG-812'
+  jq -e '.session == "lead-eng-812-2"' <<<"$output"
+}
+
+@test "a run that fails before its prompt is written frees the session's name" {
+  printf 'shot' >"$ROOT/shot.png"
+  FAKE_ORCA_FAIL='worktree create' run orcatree --image "$ROOT/shot.png" 'Fix ENG-812'
+  [ "$status" -eq 1 ]
+  [ -z "$(ls "$XDG_STATE_HOME/orcatree/prompts")" ]
+  run dry 'Fix ENG-812'
+  jq -e '.session == "lead-eng-812"' <<<"$output"
 }
 
 @test "a failed worktree create exits 1 without starting Claude" {

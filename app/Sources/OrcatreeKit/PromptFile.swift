@@ -7,6 +7,7 @@ public struct PromptFile: Identifiable, Hashable, Sendable {
     public var url: URL
     public var modified: Date
     /// The file's text: `/<skill> <prompt>` when the run had a mode, the prompt alone without.
+    /// When the run had images, the paths of their copies are listed after it.
     public var text: String
 
     public var id: URL { url }
@@ -18,11 +19,34 @@ public struct PromptFile: Identifiable, Hashable, Sendable {
         self.text = text
     }
 
-    /// The skill the prompt starts with, and the prompt after it. This reads back what the
-    /// library's write_prompt_file wrote.
-    public var parts: (skill: String?, prompt: String) {
-        guard let leading = text.leadingSkill else { return (nil, text) }
-        return (leading.skill, leading.rest)
+    /// The line the library's write_prompt_file puts between the prompt and its images.
+    static let imagesHeading = "\n\nAttached images:\n"
+
+    /// The text without the list of images after it.
+    public var promptText: String {
+        splitImages.text
+    }
+
+    /// The images listed after the prompt: the copies the run made, one absolute path a line.
+    public var images: [String] {
+        splitImages.images
+    }
+
+    private var splitImages: (text: String, images: [String]) {
+        guard let heading = text.range(of: Self.imagesHeading, options: .backwards) else { return (text, []) }
+        let images = text[heading.upperBound...].split(separator: "\n").map(String.init)
+        // A prompt can say "Attached images:" itself. It's only the list when every line after it
+        // is a path.
+        guard !images.isEmpty, images.allSatisfy({ $0.hasPrefix("/") }) else { return (text, []) }
+        return (String(text[..<heading.lowerBound]), images)
+    }
+
+    /// The skill the prompt starts with, the prompt after it, and the images listed after that.
+    /// This reads back what the library's write_prompt_file wrote.
+    public var parts: (skill: String?, prompt: String, images: [String]) {
+        let (text, images) = splitImages
+        guard let leading = text.leadingSkill else { return (nil, text, images) }
+        return (leading.skill, leading.rest, images)
     }
 
     /// The command that starts the session again, as the library's launch runs it.

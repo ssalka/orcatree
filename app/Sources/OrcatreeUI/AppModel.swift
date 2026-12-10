@@ -97,6 +97,12 @@ public final class AppModel {
         try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
     }
 
+    // MARK: Images
+
+    /// What went wrong when images were added to the prompt, as the status line says it, until
+    /// the next edit.
+    public internal(set) var imageProblem: String?
+
     // MARK: Settings
 
     /// The environment variables set in the settings window.
@@ -283,10 +289,10 @@ public final class AppModel {
 
     /// One line that says where things stand.
     public var status: (text: String, tone: Tone) {
-        // When a draft can't be saved or moved to the Trash, the plan or result stays on the
-        // screen, so the problem is said before them.
-        if let draftProblem, !isWorking {
-            return (draftProblem, .bad)
+        // When a draft can't be saved or moved to the Trash, or an image can't be added, the plan
+        // or result stays on the screen, so the problem is said before them.
+        if let problem = draftProblem ?? imageProblem, !isWorking {
+            return (problem, .bad)
         }
         switch phase {
         case .idle:
@@ -325,11 +331,14 @@ public final class AppModel {
             return .base
         case "naming_failed":
             return .branch
+        // The images sit in the prompt's frame.
+        case "image_not_found":
+            return .prompt
         case "usage":
             // "no prompt" comes first, because its message suggests --issue.
             for (flag, field) in [
-                ("no prompt", Field.prompt), ("--branch", .branch), ("--issue", .issue),
-                ("--child", .parent), ("--skill", .mode),
+                ("no prompt", Field.prompt), ("--image", .prompt), ("--branch", .branch),
+                ("--issue", .issue), ("--child", .parent), ("--skill", .mode),
             ] where failure.message.contains(flag) {
                 return field
             }
@@ -462,6 +471,8 @@ public final class AppModel {
         await loadProjectData()
         loadPromptFiles()
         loadDrafts()
+        // Images the app copied before it quit, which neither a draft nor the prompt has.
+        sweepImages()
     }
 
     /// Starts Orca, which a run would also do, and then loads its projects.
@@ -552,6 +563,7 @@ public final class AppModel {
         guard request != old else { return }
         savedDraft = nil
         draftProblem = nil
+        imageProblem = nil
         // A plan or result describes the request it was made from, so an edit clears it.
         if !isWorking, phase != .idle {
             phase = .idle
@@ -566,6 +578,10 @@ public final class AppModel {
         }
         if request.prompt != old.prompt || request.issue != old.issue {
             detectIssue()
+        }
+        // An image that's no longer on the prompt may be on no draft either.
+        if !Set(old.images).isSubset(of: request.images) {
+            sweepImages()
         }
         // When the issue changes, the prompt is named again, because the issue's key is the one
         // taken out of haiku's slug.
@@ -596,7 +612,58 @@ public final class AppModel {
         request.prompt = ""
         request.issue = ""
         request.branch = ""
+        request.images = []
         openDraft = nil
+    }
+
+    /// Adds images dropped or pasted on the prompt, after the ones it has. Each is copied into
+    /// the image folder first (see `PromptImages`). One that can't be copied is left out, and
+    /// the status line says so. It counts the `failed` ones too, which the drop offered but
+    /// couldn't hand over.
+    public func addImages(_ sources: [ImageSource], failed: Int = 0) {
+        guard !isWorking, !sources.isEmpty || failed > 0, let folder = imageFolder else { return }
+        var added: [String] = []
+        for source in sources {
+            if let copy = try? PromptImages.take(source, into: folder) { added.append(copy.path) }
+        }
+        request.images += added
+        // This comes after the edit, which would clear it.
+        let offered = sources.count + failed
+        imageProblem = Self.imageProblem(failed: offered - added.count, of: offered)
+    }
+
+    /// Takes an image off the prompt. Its copy is deleted, unless a draft still has it.
+    public func removeImage(_ path: String) {
+        guard !isWorking else { return }
+        request.images.removeAll { $0 == path }
+    }
+
+    private static func imageProblem(failed: Int, of count: Int) -> String? {
+        if failed == 0 { return nil }
+        if failed < count {
+            return "\(failed) of the \(count) images couldn't be read, so "
+                + (failed == 1 ? "it wasn't added" : "they weren't added")
+        }
+        return count == 1
+            ? "that image couldn't be read, so it wasn't added"
+            : "those images couldn't be read, so they weren't added"
+    }
+
+    /// The folder images are copied to as they're added.
+    private var imageFolder: URL? {
+        doctor.map { URL(fileURLWithPath: $0.imageDir) }
+    }
+
+    /// Deletes the copies in the image folder that neither the prompt nor a draft has, unless
+    /// they're held for a draft in the Trash. The drafts are read from their folder, so a draft
+    /// that was saved a moment ago counts. When one of them can't be read, nothing is deleted,
+    /// since the images only it has would look unused. While a plan or run is going it may still
+    /// need its images, so nothing is deleted then either.
+    private func sweepImages() {
+        guard !isWorking, let doctor,
+            let drafts = Draft.images(in: URL(fileURLWithPath: doctor.draftDir))
+        else { return }
+        PromptImages.sweep(URL(fileURLWithPath: doctor.imageDir), keeping: drafts.union(request.images))
     }
 
     /// Asks the bridge for the issue reference in the prompt, shortly after typing stops.
@@ -784,6 +851,8 @@ public final class AppModel {
                 openDraft = nil
                 loadDrafts()
             }
+            // The run copied its images next to its prompt file, so the app's copies can go.
+            sweepImages()
         case .failure(let failure):
             finalJSON = line.json
             phase = .failed(failure, kind)
@@ -865,7 +934,9 @@ public final class AppModel {
     }
 
     /// Puts an earlier prompt back in the editor, with the mode it started with. When no mode
-    /// starts its skill, the other key takes the skill.
+    /// starts its skill, the other key takes the skill. Its images are copied into the image
+    /// folder again, like images that are dropped, because a later session with the same name
+    /// replaces the folder the run kept them in.
     public func use(_ file: PromptFile) {
         guard !isWorking else { return }
         let parts = file.parts
@@ -876,9 +947,13 @@ public final class AppModel {
         request.start = parts.skill.map { skill in
             modes.first { $0.skill == skill }.map { .mode($0.name) } ?? .skill(skill)
         }
+        request.images = imageFolder.map { folder in
+            parts.images.compactMap { try? PromptImages.take(.file(URL(fileURLWithPath: $0)), into: folder).path }
+        } ?? []
         self.request = request
         openDraft = nil
         page = .plan
+        imageProblem = Self.imageProblem(failed: parts.images.count - request.images.count, of: parts.images.count)
     }
 
     // MARK: Drafts
@@ -932,7 +1007,16 @@ public final class AppModel {
     /// it, and saving that makes a new draft. When the draft can't be moved to the Trash, it
     /// stays where it is and the status line says why, since deleting it for good would lose a
     /// prompt you expected to get back from the Trash.
+    ///
+    /// The draft's images aren't in its file, so they don't go to the Trash with it. They're held
+    /// in the image folder for as long as the Trash usually keeps a file, so that a draft you put
+    /// back still has them. They're held before the draft is moved, so that no sweep can come
+    /// in between and delete them.
     public func delete(_ draft: Draft) {
+        if let folder = imageFolder {
+            try? PromptImages.hold(
+                draft.request.images, in: folder, until: .now + PromptImages.trashedDraftLife)
+        }
         do {
             try discardDraft(draft.url)
             draftProblem = nil
@@ -941,6 +1025,7 @@ public final class AppModel {
             draftProblem = "the draft wasn't moved to the Trash. \(error.localizedDescription)"
         }
         loadDrafts()
+        sweepImages()
     }
 
     // MARK: Settings

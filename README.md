@@ -56,6 +56,8 @@ orcatree [options] --issue <key>
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
   --model <name>     Claude's model: fable, opus or sonnet (default opus)
   --effort <level>   effort for the Claude session
+  --image <file>     a PNG, JPEG, GIF or WebP image for Claude to see with the prompt. Repeat it
+                     for more than one
   --bg               don't switch Orca to the new worktree
   --child            nest the worktree under the one you're in (top level otherwise)
   --dry-run          work out the project, mode, branch and session name, create nothing
@@ -68,6 +70,12 @@ When there's no prompt argument and stdin isn't a terminal, the prompt is read f
 `pbpaste | orcatree --grill` works. An argument always wins over stdin. Words after `--` are part
 of the prompt even when they look like options. When you pass `--issue` without a prompt, Claude
 is told "You have been assigned issue ENG-812", and the branch is named after the issue alone.
+
+Claude Code has no flag that attaches an image to a session's first prompt, so `--image` works
+the way giving Claude an image's path does. The run copies each image next to the session's
+prompt file and lists the copies after the prompt, and Claude opens them with its Read tool.
+Because they're copies, you can delete a screenshot once it's in a run. Reading a file outside the
+worktree can need your approval, so the session may ask before it looks at the images.
 
 With the modes from [`examples/config.yaml`](examples/config.yaml):
 
@@ -116,7 +124,7 @@ its tooltip names the flag.
 | ---------------------------------- | ----------------------------------------------------------- |
 | project                            | `--project`. The window opens on the project you used last, then on `ORCATREE_DEFAULT_PROJECT` |
 | mode keys                          | `--<mode>`, and `other` is `--skill`, for a skill you haven't made a mode for. A second click turns a key off, and with no key on, the prompt goes in as it is |
-| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree`, and `save draft` keeps it to run later (see [drafts](#drafts)). It can stay empty when the issue field names an issue |
+| prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree`, and `save draft` keeps it to run later (see [drafts](#drafts)). It can stay empty when the issue field names an issue. Images dropped or pasted on it are `--image` (see [images](#images)) |
 | model, effort                      | The flags of the same names                                 |
 | parent                             | `--child`, nested under the worktree you pick               |
 | issue, branch, base                | The flags of the same names                                 |
@@ -134,9 +142,9 @@ its tooltip names the flag.
 - **cli** is the same request as an `orcatree` command. After a dry run it also lists the `orca`
   calls a run would make.
 - **prompts** lists your [drafts](#drafts), and under them the prompt files that earlier runs
-  left behind. When you pick an earlier run, its prompt and its mode go back in the editor, and
-  each of those rows can copy the command that restarts its session. When no mode starts the
-  prompt's skill, `other` takes it.
+  left behind. When you pick an earlier run, its prompt, its mode and its images go back in the
+  editor, and each of those rows can copy the command that restarts its session. When no mode
+  starts the prompt's skill, `other` takes it.
 
 `dry run` (⌘D) is `--dry-run`, and `run` (⌘↩) creates the worktree and starts Claude. While
 either is going, `stop` (⌘.) ends it between two steps, and the screen then says whether a
@@ -156,6 +164,20 @@ login shell for its environment. That's how it finds `orca`, `claude`, `jq` and 
 why a variable you export in your shell profile applies in the app as well. A value set in
 Settings wins over the shell's.
 
+### Images
+
+To give Claude a screenshot or another image, drop it on the prompt, or paste it into the text.
+The images sit in a row along the bottom of the prompt, and a run passes each one as `--image`.
+Dragging or pasting anything else, such as text, works the way it did before. When the prompt
+runs long enough to reach the row, the text fades out above it, which says there's more to
+scroll to. The `×` that shows when the pointer is over an image takes it off the prompt.
+
+As each image goes in, the app copies it to `~/.local/state/orcatree/images`, converting a HEIC
+photo or a TIFF to PNG on the way. That's because some images don't last: a screenshot's
+thumbnail is a file that's deleted once you've dragged it. The run then makes copies of its own,
+next to its prompt file, and the app deletes the ones it made. An image is also deleted when you
+take it off the prompt or `clear` it, unless a draft still has it.
+
 ### Drafts
 
 When a prompt isn't ready to run, `save draft` (⌘S) keeps it on the prompts page with every
@@ -167,7 +189,11 @@ without changing it.
 Once a run from a draft has started Claude, the draft is deleted, because the run's prompt file
 has the prompt now. A dry run or a failed run keeps it. To delete one yourself, use the `delete`
 key that shows when the pointer is over it, and the draft goes to the Trash. Each draft is a JSON
-file in `~/.local/state/orcatree/drafts`.
+file in `~/.local/state/orcatree/drafts`. Its images aren't in the file, so they don't go to the
+Trash with it. They stay in the app's image folder for 30 days instead, which is how long Finder
+keeps a file in the Trash when it empties the Trash on its own. If you put the draft back within
+that time, it still has its images. After that, they show as missing, and a run would stop on
+them until you take them off.
 
 ## What a run does
 
@@ -212,8 +238,19 @@ those checks, it leaves nothing behind.
 
    The prompt file is `/<skill> <prompt>` with a mode. Because Claude reads the prompt from that
    file, the prompt arrives as one argument however long it is, the slash command always runs,
-   and quotes in the prompt need no escaping. The file stays after the run, so you can restart the
-   session later with the same prompt. Orca's sidebar shows the session's status as usual.
+   and quotes in the prompt need no escaping. With `--image`, the images are copied into a folder
+   named after the session, next to its prompt file, and the prompt file lists them after the
+   prompt:
+
+   ```
+   /grill-me Rework the Weissman score panel on the upload page (ENG-812)
+
+   Attached images:
+   /Users/richard/.local/state/orcatree/prompts/grill-eng-812/1.png
+   ```
+
+   The file and the images stay after the run, so you can restart the session later with the
+   same prompt. Orca's sidebar shows the session's status as usual.
 
 Finally it prints the worktree path, branch, session name and terminal handle.
 
@@ -237,8 +274,11 @@ would break subscription logins.
 
 **Sessions** are named `<prefix>-<key>` when there's an issue key and `<prefix>-<slug>` when there
 isn't. The prefix comes from the mode, and it's `lead` when there's no mode. With `--skill` it's the
-skill's name. Names are cut to 40 characters at a word. When a running Claude session already has
-the name, `-2`, `-3` and so on are tried. Session files left behind by sessions that have exited
+skill's name. Names are cut to 40 characters at a word. When the name is taken, `-2`, `-3` and so
+on are tried. A running Claude session takes its name, and so does an earlier run's prompt file
+or image folder: that session can still be resumed, and a new run would otherwise replace what it
+was given. As a run starts to create things, it creates its prompt file, so a second run started
+a moment later doesn't pick the same name. Session files left behind by sessions that have exited
 don't count. Claude would otherwise add its own random suffix (`manager-lucky-dragonfly`), and
 numbered names are easier to type when one session messages another.
 
@@ -277,7 +317,7 @@ modes:
 | `ORCATREE_NAMING_TIMEOUT`  | Seconds to wait for the branch name (default 30)                   |
 | `ORCATREE_SETUP_TIMEOUT`   | Seconds to wait for the `.worktreeinclude` files (default 60)      |
 | `XDG_CONFIG_HOME`          | Where your config lives (default `~/.config`)                      |
-| `XDG_STATE_HOME`           | Where prompt files and drafts go, under `orcatree` (`~/.local/state`) |
+| `XDG_STATE_HOME`           | Where prompt files, drafts and the app's images go, under `orcatree` (`~/.local/state`) |
 | `CLAUDE_CONFIG_DIR`        | Where your skills, commands, plugins and sessions are (`~/.claude`) |
 
 ## `--json` and exit codes
@@ -293,9 +333,12 @@ modes:
   "session": "grill-eng-812",
   "worktree": { "id": "<repoId>::<path>", "path": "/…/eng-812-weissman-score-panel" },
   "terminal": "<handle>",
-  "promptFile": "/…/orcatree/prompts/grill-eng-812.md"
+  "promptFile": "/…/orcatree/prompts/grill-eng-812.md",
+  "images": ["/…/orcatree/prompts/grill-eng-812/1.png"]
 }
 ```
+
+`images` holds the copies that `--image` made, and it's empty without `--image`.
 
 With `--dry-run`, `worktree` and `terminal` are null, and `dryRun: true` and `commands` (the
 `orca` calls it would make, as argument arrays) are added. `--help --json` prints the modes
