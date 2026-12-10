@@ -20,7 +20,7 @@ final class PromptBoxTests: XCTestCase {
         box = PromptBox()
         box.frame = window.contentView!.bounds
         window.contentView!.addSubview(box)
-        box.drop.onImages = { [unowned self] in taken.append($0) }
+        box.drop.onImages = { [unowned self] in taken.append($0.sources) }
         box.drop.onOffer = { [unowned self] in offers.append($0) }
         pasteboard = NSPasteboard(name: NSPasteboard.Name("orcatree.tests.\(UUID().uuidString)"))
         pasteboard.clearContents()

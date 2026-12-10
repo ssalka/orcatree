@@ -618,16 +618,18 @@ public final class AppModel {
 
     /// Adds images dropped or pasted on the prompt, after the ones it has. Each is copied into
     /// the image folder first (see `PromptImages`). One that can't be copied is left out, and
-    /// the status line says so.
-    public func addImages(_ sources: [ImageSource]) {
-        guard !isWorking, !sources.isEmpty, let folder = imageFolder else { return }
+    /// the status line says so. It counts the `failed` ones too, which the drop offered but
+    /// couldn't hand over.
+    public func addImages(_ sources: [ImageSource], failed: Int = 0) {
+        guard !isWorking, !sources.isEmpty || failed > 0, let folder = imageFolder else { return }
         var added: [String] = []
         for source in sources {
             if let copy = try? PromptImages.take(source, into: folder) { added.append(copy.path) }
         }
         request.images += added
         // This comes after the edit, which would clear it.
-        imageProblem = Self.imageProblem(failed: sources.count - added.count, of: sources.count)
+        let offered = sources.count + failed
+        imageProblem = Self.imageProblem(failed: offered - added.count, of: offered)
     }
 
     /// Takes an image off the prompt. Its copy is deleted, unless a draft still has it.

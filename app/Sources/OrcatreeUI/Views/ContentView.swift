@@ -196,7 +196,8 @@ private struct ControlsColumn: View {
             PromptEditor(
                 text: $model.request.prompt, images: model.request.images,
                 problem: model.problemField == .prompt,
-                addImages: { model.addImages($0) }, removeImage: { model.removeImage($0) })
+                addImages: { model.addImages($0.sources, failed: $0.failed) },
+                removeImage: { model.removeImage($0) })
                 .frame(minHeight: 120, maxHeight: .infinity)
                 .help("--image: drop or paste images here, and Claude sees them with the prompt")
         }

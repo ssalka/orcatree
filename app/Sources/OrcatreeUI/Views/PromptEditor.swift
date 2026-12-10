@@ -12,7 +12,7 @@ struct PromptEditor: View {
     @Binding var text: String
     var images: [String] = []
     var problem = false
-    var addImages: ([ImageSource]) -> Void = { _ in }
+    var addImages: (ImageBatch) -> Void = { _ in }
     var removeImage: (String) -> Void = { _ in }
 
     @Environment(\.isEnabled) private var isEnabled
@@ -39,7 +39,7 @@ private struct PromptBoxView: NSViewRepresentable {
     let isEnabled: Bool
     @Binding var focused: Bool
     @Binding var dropping: Bool
-    let addImages: ([ImageSource]) -> Void
+    let addImages: (ImageBatch) -> Void
     let removeImage: (String) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -232,7 +232,7 @@ final class PromptBox: NSView {
 @MainActor
 final class ImageDrop {
     var isEnabled = true
-    var onImages: ([ImageSource]) -> Void = { _ in }
+    var onImages: (ImageBatch) -> Void = { _ in }
     /// Called with true while a drag of images is over the prompt, and with false once it isn't.
     var onOffer: (Bool) -> Void = { _ in }
 

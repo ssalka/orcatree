@@ -883,6 +883,13 @@ final class AppModelTests: XCTestCase {
 
         model.request.prompt = "Fix it"
         XCTAssertEqual(model.status.text, "ready")
+
+        // A drop's promised files that weren't written count too, even when none were.
+        model.addImages([], failed: 2)
+        XCTAssertEqual(model.status.text, "those images couldn't be read, so they weren't added")
+        model.addImages([.data(try png())], failed: 1)
+        XCTAssertEqual(model.request.images.count, 2)
+        XCTAssertEqual(model.status.text, "1 of the 2 images couldn't be read, so it wasn't added")
     }
 
     func testAnImageTakenOffThePromptIsDeletedUnlessADraftHasIt() async throws {
