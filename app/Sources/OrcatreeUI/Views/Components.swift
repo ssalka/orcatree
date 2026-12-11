@@ -223,6 +223,8 @@ struct PopupItem: Identifiable {
     var isEnabled = true
     /// Draws a rule above the row.
     var separated = false
+    /// Shows a section heading above the row.
+    var section: String?
 }
 
 /// A labelled pop-up. It looks like a field, and it opens a standard menu under itself, with a
@@ -298,6 +300,7 @@ final class PopupAnchor: NSObject {
         menu.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         for item in items {
             if item.separated { menu.addItem(.separator()) }
+            if let section = item.section { menu.addItem(.sectionHeader(title: section)) }
             let row = NSMenuItem(title: item.title, action: #selector(pick(_:)), keyEquivalent: "")
             row.target = self
             row.representedObject = item.id

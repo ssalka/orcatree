@@ -55,9 +55,15 @@ public struct Doctor: Decodable, Equatable, Sendable {
         self.defaultProject = defaultProject
     }
 
-    /// The first thing that would stop a run, if there is one.
+    public func missingTool(for agent: String) -> Dependency? {
+        dependencies.first {
+            $0.problem != nil && ($0.name == agent || ($0.name != "claude" && $0.name != "codex"))
+        }
+    }
+
+    /// The first thing that would stop a run with the default agent.
     public var problem: String? {
-        dependencies.compactMap(\.problem).first
+        missingTool(for: "claude")?.problem
     }
 }
 
@@ -246,11 +252,16 @@ public struct RunResult: Decodable, Equatable, Sendable {
     public var promptFile: String
     public var repo: String?
     public var link: IssueLink?
+    public var model: String?
+
+    public var usesCodex: Bool {
+        model == "codex" || model?.hasPrefix("codex:") == true
+    }
 
     public init(
         project: String, mode: String? = nil, skill: String? = nil, issue: String? = nil,
         branch: String, session: String, worktree: WorktreeReference, terminal: String? = nil,
-        promptFile: String, repo: String? = nil, link: IssueLink? = nil
+        promptFile: String, repo: String? = nil, link: IssueLink? = nil, model: String? = nil
     ) {
         self.project = project
         self.mode = mode
@@ -263,6 +274,7 @@ public struct RunResult: Decodable, Equatable, Sendable {
         self.promptFile = promptFile
         self.repo = repo
         self.link = link
+        self.model = model
     }
 }
 
@@ -323,7 +335,7 @@ public enum BridgeEvent: Equatable, Sendable {
     case modes(ModeList)
     case worktrees([Worktree])
     case issue(IssueReference)
-    /// haiku's slug for the prompt, without the issue key.
+    /// haiku's or luna's slug for the prompt, without the issue key.
     case name(String)
     case plan(Plan)
     case result(RunResult)

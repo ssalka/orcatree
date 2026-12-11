@@ -30,7 +30,7 @@ public final class FakeWorld {
         ] {
             try files.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
         }
-        for log in ["orca.log", "claude.log"] {
+        for log in ["orca.log", "claude.log", "codex.log"] {
             files.createFile(atPath: root.appendingPathComponent("log/\(log)").path, contents: nil)
         }
 

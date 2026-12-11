@@ -87,6 +87,12 @@ final class AppModelTests: XCTestCase {
         return log.split(separator: "\n").filter { $0.hasPrefix(#"["-p""#) }.count
     }
 
+    /// The calls the fake codex logged for `codex exec`, which is how luna is asked.
+    private func lunaCalls() throws -> Int {
+        let log = try String(contentsOf: world.root.appendingPathComponent("log/codex.log"), encoding: .utf8)
+        return log.split(separator: "\n").filter { $0.hasPrefix(#"["exec""#) }.count
+    }
+
     func testTheBranchIsNamedWhileThePromptIsTypedAndTheRunUsesThatName() async throws {
         let model = await startedModel()
         model.namingDelay = .milliseconds(50)
@@ -105,6 +111,28 @@ final class AppModelTests: XCTestCase {
         guard case .planned(let plan) = model.phase else { return XCTFail("\(model.phase)") }
         XCTAssertEqual(plan.branch, "eng-812-weissman-score-panel")
         XCTAssertEqual(try haikuCalls(), 1, "the dry run asked haiku again")
+    }
+
+    func testSwitchingToCodexHasLunaNameTheBranchAndTheRunUsesThatName() async throws {
+        let model = await startedModel()
+        model.namingDelay = .milliseconds(50)
+        model.request.project = "github:pied-piper/pied-piper"
+        model.request.prompt = "Fix the score panel"
+        await wait(for: "the Claude branch") { model.expectedBranch == "weissman-score-panel" }
+
+        model.request.model = "codex"
+        await wait(for: "the Codex branch") { model.expectedBranch == "nucleus-score-panel" }
+        XCTAssertEqual(try lunaCalls(), 1)
+        model.run()
+        await model.waitForRun()
+
+        guard case .done(let result) = model.phase else { return XCTFail("\(model.phase)") }
+        XCTAssertEqual(result.branch, "nucleus-score-panel")
+        XCTAssertEqual(model.status.text, "codex is working in lead-nucleus-score-panel")
+        let launch = try XCTUnwrap(model.promptFiles.first?.restartCommand)
+        XCTAssertTrue(launch.hasPrefix("codex -- "))
+        XCTAssertEqual(try haikuCalls(), 1)
+        XCTAssertEqual(try lunaCalls(), 1, "the run asked luna again")
     }
 
     func testTheSessionIsKnownOnceTheBranchIsAndMatchesTheRuns() async throws {
