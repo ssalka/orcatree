@@ -1156,9 +1156,12 @@ json_array() {
   [ "$(tail -n 1 "$FAKE_LOG_DIR/claude-cwd.log")" = "$ROOT/workspaces/weissman-score-panel" ]
 }
 
-@test "the prompt file stays after the run" {
-  run orcatree 'Fix ENG-812'
-  [ -f "$XDG_STATE_HOME/orcatree/prompts/lead-eng-812.md" ]
+@test "the prompt file and the launch command, model and effort included, stay after the run" {
+  run orcatree --model sonnet --effort high 'Fix ENG-812'
+  local file=$XDG_STATE_HOME/orcatree/prompts/lead-eng-812.md
+  [ -f "$file" ]
+  [ "$(cat "${file%.md}/launch-command")" = \
+    "claude --name lead-eng-812 --model sonnet --effort high -- \"\$(cat $file)\"" ]
 }
 
 @test "--image copies each image next to the prompt file, and Claude's prompt lists the copies" {
@@ -1224,7 +1227,7 @@ $folder/2.jpg" ]
   run --separate-stderr orcatree --json --image "$prompts/lead-eng-812/2.gif" 'Fix ENG-812 again'
   [ "$status" -eq 0 ]
   jq -e '.session == "lead-eng-812-2"' <<<"$output"
-  [ "$(ls "$prompts/lead-eng-812")" = $'1.png\n2.gif' ]
+  [ "$(ls "$prompts/lead-eng-812")" = $'1.png\n2.gif\nlaunch-command' ]
   [ "$(cat "$prompts/lead-eng-812-2/1.gif")" = second ]
   [ "$(head -n 1 "$prompts/lead-eng-812.md")" = 'Fix ENG-812' ]
 

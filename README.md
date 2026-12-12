@@ -254,8 +254,11 @@ those checks, it leaves nothing behind.
 
    For Codex, orcatree uses the session name as the Orca terminal title and starts the
    interactive CLI. Codex gets the image copies as `--image` attachments, so its prompt file
-   doesn't list them. The prompt, images, and Codex launch command stay after the run so you
-   can start a session again with the same prompt.
+   doesn't list them.
+
+   The prompt file, the images and the launch command stay after the run, so you can start the
+   session again with the same prompt, model and effort. The launch command is in a file named
+   `launch-command` in the session's folder.
 
 Finally it prints the worktree path, branch, session name and terminal handle.
 

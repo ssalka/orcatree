@@ -1092,24 +1092,21 @@ stage_images() {
   done
 }
 
-# write_prompt_file: save the prompt, any image copies and the Codex launch command for reuse.
-# A mode is recorded as "/<skill> <prompt>" in the file for either agent. Claude reads the image
-# copies from the list of paths after the prompt. Codex gets them as --image attachments instead,
-# so its prompt file has no list.
+# write_prompt_file: save the prompt, any image copies and the launch command, so that the session
+# can be started again with the same prompt, model and effort. A mode is recorded as
+# "/<skill> <prompt>" in the file for either agent. Claude reads the image copies from the list of
+# paths after the prompt. Codex gets them as --image attachments instead, so its prompt file has no
+# list.
 write_prompt_file() {
   local dir=${prompt_file%.md}
   # claim_session made sure no earlier run has this folder, so it's this run's alone.
-  if [ "$agent" = codex ] || [ ${#image_files[@]} -gt 0 ]; then
-    mkdir -p "$dir" || fail prompt_file_failed "couldn't make $(tildify "$dir")"
-  fi
+  mkdir -p "$dir" || fail prompt_file_failed "couldn't make $(tildify "$dir")"
   if [ ${#image_files[@]} -gt 0 ]; then
     cp "$run_dir/images/"* "$dir/" ||
       fail prompt_file_failed "couldn't copy the images to $(tildify "$dir")"
   fi
-  if [ "$agent" = codex ]; then
-    printf '%s\n' "$agent_cmd" >"$dir/launch-command" ||
-      fail prompt_file_failed "couldn't save the Codex command in $(tildify "$dir")"
-  fi
+  printf '%s\n' "$agent_cmd" >"$dir/launch-command" ||
+    fail prompt_file_failed "couldn't save the $agent_name command in $(tildify "$dir")"
   {
     printf '%s\n' "${skill:+/$skill }$prompt"
     if [ "$agent" = claude ] && [ ${#image_files[@]} -gt 0 ]; then

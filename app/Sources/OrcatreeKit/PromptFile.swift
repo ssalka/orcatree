@@ -61,7 +61,8 @@ public struct PromptFile: Identifiable, Hashable, Sendable {
         return (leading.skill, leading.rest, images)
     }
 
-    /// The command that starts the session again, as the library's launch runs it.
+    /// The command that starts the session again, as the library's launch ran it. Prompt files
+    /// from before the library saved that command get Claude's launch without its model or effort.
     public var restartCommand: String {
         launchCommand ?? "claude --name \(shellQuote(session)) -- \"$(cat \(shellQuote(url.path)))\""
     }
