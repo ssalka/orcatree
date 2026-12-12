@@ -16,7 +16,7 @@ final class PopupTests: XCTestCase {
         let menu = anchor.menu(
             items: [
                 PopupItem(id: "", title: "none, top level"),
-                PopupItem(id: "r::/main", title: "pied-piper  (main checkout)", separated: true),
+                PopupItem(id: "r::/main", title: "pied-piper  (main checkout)", separated: true, section: "Worktrees"),
                 PopupItem(id: "r::/x", title: "middle-out"),
                 PopupItem(id: "r::/gone", title: "remote-only", isEnabled: false),
             ],
@@ -25,15 +25,17 @@ final class PopupTests: XCTestCase {
 
         XCTAssertEqual(
             menu.items.map { $0.isSeparatorItem ? "-" : $0.title },
-            ["none, top level", "-", "pied-piper  (main checkout)", "middle-out", "remote-only"])
-        XCTAssertEqual(menu.items.map(\.state), [.off, .off, .off, .on, .off])
+            ["none, top level", "-", "Worktrees", "pied-piper  (main checkout)", "middle-out", "remote-only"])
+        XCTAssertEqual(menu.items.map(\.state), [.off, .off, .off, .off, .on, .off])
 
+        XCTAssertTrue(menu.items[2].isSectionHeader)
         menu.performActionForItem(at: 2)
+        menu.performActionForItem(at: 3)
         menu.performActionForItem(at: 0)
         XCTAssertEqual(picked, ["r::/main", ""])
 
         // A row that's off can't be picked.
-        menu.performActionForItem(at: 4)
+        menu.performActionForItem(at: 5)
         XCTAssertEqual(picked, ["r::/main", ""])
     }
 }

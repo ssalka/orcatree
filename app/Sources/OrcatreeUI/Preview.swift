@@ -12,7 +12,7 @@ extension AppModel {
         public var worktrees: [Worktree] = []
         public var notices: [String] = []
         public var detected: IssueReference?
-        /// haiku's slug for the request's prompt.
+        /// haiku's or luna's slug for the request's prompt.
         public var slug: String?
         public var phase: Phase = .idle
         public var step: Step?

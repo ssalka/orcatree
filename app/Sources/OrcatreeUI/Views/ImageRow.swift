@@ -85,7 +85,7 @@ private struct Thumbnail: View {
         .onHover { hovering = $0 }
         .help(loaded && image == nil
             ? "This image is gone, and a run would stop on it. Take it off the prompt"
-            : "--image: Claude sees this image with the prompt")
+            : "The agent receives this image with the prompt")
         .contextMenu {
             Button("Open") {
                 NSWorkspace.shared.open(URL(fileURLWithPath: path))

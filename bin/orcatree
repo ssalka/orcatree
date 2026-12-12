@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# orcatree: turn one prompt into a new Orca worktree with a named Claude Code session already
+# orcatree: turn one prompt into a new Orca worktree with a Claude Code or Codex session already
 # working on it. https://github.com/ssalka/orcatree (MIT)
 #
 # This is the command line. What a run does is in lib/orcatree.sh, which the macOS app uses too,
@@ -42,19 +42,20 @@ Usage:
   <command> | orcatree [options]
   orcatree [options] --issue <key>
 
-Turns one prompt into a new Orca worktree with a named Claude Code session working on it.
+Turns one prompt into a new Orca worktree with a Claude Code or Codex session working on it.
 
 Options:
   --project <name>   Orca project, matched exactly or by unique prefix
   --<mode>           a mode from your config or the repo's .orcatree.yaml (e.g. --grill)
-  --skill <name>     start with /<name> without defining a mode
+  --skill <name>     start with a skill without defining a mode
   --issue <key>      use this issue key instead of the one found in the prompt. On its own,
                      it stands in for the prompt
-  --branch <name>    use this branch name and skip haiku
+  --branch <name>    use this branch name instead of naming it from the prompt
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
-  --model <name>     Claude's model: fable, opus or sonnet (default opus)
-  --effort <level>   effort for the Claude session
-  --image <file>     a PNG, JPEG, GIF or WebP image for Claude to see with the prompt. Repeat it
+  --model <name>     fable, opus or sonnet for Claude (default opus). Use codex for Codex's
+                     configured default, or codex:<model> to pick its model
+  --effort <level>   effort for the session
+  --image <file>     a PNG, JPEG, GIF or WebP image for the agent to see with the prompt. Repeat it
                      for more than one
   --bg               don't switch Orca to the new worktree
   --child            nest the worktree under the one you're in (top level otherwise)

@@ -15,10 +15,11 @@ setup() {
   export CLAUDE_CONFIG_DIR=$HOME/.claude
   export TMPDIR=$ROOT/tmp
   export PATH=$BATS_TEST_DIRNAME/fakes:$PATH
-  unset ORCATREE_DEFAULT_PROJECT ORCATREE_NAMING_MODEL ORCATREE_NAMING_TIMEOUT
+  unset ORCATREE_DEFAULT_PROJECT ORCATREE_NAMING_MODEL ORCATREE_CODEX_NAMING_MODEL
+  unset ORCATREE_NAMING_TIMEOUT
   unset ORCATREE_SETUP_TIMEOUT
   mkdir -p "$FAKE_LOG_DIR" "$FAKE_STATE" "$HOME" "$TMPDIR" "$ROOT/elsewhere" "$ROOT/workspaces"
-  touch "$FAKE_LOG_DIR/orca.log" "$FAKE_LOG_DIR/claude.log"
+  touch "$FAKE_LOG_DIR/orca.log" "$FAKE_LOG_DIR/claude.log" "$FAKE_LOG_DIR/codex.log"
   make_repo pied-piper
   make_repo aviato-ios-app
   make_repo aviato-web
@@ -38,7 +39,7 @@ make_repo() {
 without() {
   local dir=$ROOT/sandbox-bin cmd found
   mkdir -p "$dir"
-  for cmd in orca claude bash cat cp dirname env git grep head jq ls mkdir mktemp readlink rm sed \
+  for cmd in orca claude codex bash cat cp cut dirname env git grep head jq ls mkdir mktemp readlink rm sed \
     sleep sort touch tr wc yq; do
     [ "$cmd" = "$1" ] && continue
     found=$(command -v "$cmd") || continue

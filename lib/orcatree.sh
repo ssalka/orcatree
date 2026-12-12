@@ -29,8 +29,8 @@ set -u -o pipefail
 
 readonly ORCATREE_VERSION=0.3.1
 
-# The commands a run needs on PATH, besides mikefarah's yq, which check_yq looks at separately.
-readonly REQUIRED_COMMANDS='orca claude jq git'
+# The commands both agents need, besides mikefarah's yq, which check_yq looks at separately.
+readonly REQUIRED_COMMANDS='orca jq git'
 
 # Flags orcatree defines itself. A mode can't have one of these names.
 readonly BUILTIN_FLAGS='project skill issue branch base model effort image bg child dry-run json help version'
@@ -73,18 +73,20 @@ readonly CONFIG_CHECK='
 
 opt_project='' opt_skill='' opt_issue='' opt_branch='' opt_base='' opt_effort=''
 opt_model=opus # a Claude Code alias, which stands for that family's latest model
+agent=claude
+agent_name=Claude
 opt_bg=0 opt_child=0 opt_dry_run=0 opt_json=0 opt_help=0 opt_version=0
 mode_flags=() # --<name> flags that aren't built in. Each one has to name a mode.
 opt_images=() # the --image files, in the order they were given
 prompt=''
 prompt_given=0 # 1 when the prompt came from arguments, which always win over stdin
 prompt_assigned=0 # 1 when --issue came without a prompt, so the run wrote one
-# The branch slug haiku already gave for this prompt, when a front end asked for one ahead of the
-# run, as the app does while you type. When it's set, the run doesn't ask haiku again.
+# The branch slug haiku or luna already gave for this prompt, when a front end asked for one ahead
+# of the run, as the app does while you type. When it's set, the run doesn't ask again.
 known_slug=''
 
 run_dir=''
-naming_pid='' # haiku's pid while it's naming the branch, so that end_run can stop it
+naming_pid='' # the naming model's pid while it names the branch, so that end_run can stop it
 orca_out='' orca_error=''
 projects_json='' worktrees_json=''
 project_id='' project_name='' repo_path=''
@@ -267,8 +269,8 @@ parse_args() {
           --base) opt_base=$value ;;
           --model)
             case $value in
-              fable | opus | sonnet) opt_model=$value ;;
-              *) fail usage "--model takes fable, opus or sonnet, not \"$value\"" ;;
+              fable | opus | sonnet | codex | codex:?*) opt_model=$value ;;
+              *) fail usage "--model takes fable, opus, sonnet, codex or codex:<model>, not \"$value\"" ;;
             esac
             ;;
           --effort) opt_effort=$value ;;
@@ -301,6 +303,9 @@ parse_args() {
     prompt_given=1
     prompt="${words[*]}"
   fi
+  case $opt_model in
+    codex | codex:*) agent=codex; agent_name=Codex ;;
+  esac
 }
 
 # read_prompt: take the prompt from stdin when no argument gave one and stdin isn't a terminal,
@@ -319,7 +324,7 @@ read_prompt() {
 
 check_dependencies() {
   local cmd
-  for cmd in $REQUIRED_COMMANDS; do
+  for cmd in $REQUIRED_COMMANDS "$agent"; do
     command -v "$cmd" >/dev/null 2>&1 || fail missing_dependency "$cmd isn't on PATH"
   done
   check_yq
@@ -332,7 +337,7 @@ make_run_dir() {
   trap end_run EXIT
 }
 
-# end_run: runs when the script exits. When haiku is still naming the branch, which happens when
+# end_run: runs when the script exits. When a model is still naming the branch, which happens when
 # a signal ends the script, it's stopped, and the temp dir is removed. So is a prompt file that
 # was claimed but never written, with its images, so that the session's name is free again.
 end_run() {
@@ -664,6 +669,8 @@ find_plugin_skill() {
 check_skill() {
   local config_dir what
   [ -n "$skill" ] || return 0
+  # Codex resolves the skill mention using its own project and user configuration.
+  [ "$agent" = claude ] || return 0
   find_skill "$skill" && return 0
   config_dir=$(tildify "${CLAUDE_CONFIG_DIR:-$HOME/.claude}")
   what='--skill'
@@ -718,7 +725,7 @@ readonly NAMING_INSTRUCTIONS='You name git branches. The message is a task writt
 issue_key='' link_flag='' link_value=''
 branch_slug='' branch='' session='' prompt_file=''
 image_files=() # where the run copies each --image, in the same order
-worktree_cmd=() claude_cmd='' terminal_cmd=()
+worktree_cmd=() agent_cmd='' terminal_cmd=()
 
 is_ignored_key() {
   case " $IGNORED_KEY_PREFIXES " in
@@ -791,7 +798,7 @@ find_issue() {
   set +f
 }
 
-# assign_prompt: when --issue came without a prompt, tell Claude the issue is theirs. When --issue
+# assign_prompt: when --issue came without a prompt, tell the agent the issue is theirs. When --issue
 # is a Linear URL, it goes in after the key, because it says which workspace the issue is in.
 assign_prompt() {
   [ -z "$prompt" ] || return 0
@@ -817,23 +824,23 @@ drop_words() {
   printf '%s' "${s%-}"
 }
 
-# ask_haiku: put haiku's branch slug for the prompt in branch_slug. It runs in an empty temp dir
-# without settings, MCP servers, tools, slash commands or session history, so it's fast and
-# can't touch your setup. Not --bare, which never reads OAuth or the keychain and so would break
-# subscription logins. macOS has no `timeout`, so a background job is killed when time runs out.
-ask_haiku() {
-  local dir=$run_dir/naming limit=${ORCATREE_NAMING_TIMEOUT:-30} ticks=0 pid status reply bare
-  local instructions part
+# naming_instructions: print the instructions for the model that names the branch.
+naming_instructions() {
+  # shellcheck disable=SC2059 # the instructions are the format
+  printf "$NAMING_INSTRUCTIONS" "$project_name"
+}
+
+# ask_namer <namer> <command...>: run <command>, which asks a small model to name the prompt, and
+# put the slug it replies with in branch_slug. <namer> is the model's name in messages. The
+# command runs in an empty temp dir, so no project setup applies to it. macOS has no `timeout`, so
+# a background job is killed when time runs out.
+ask_namer() {
+  local namer=$1 dir=$run_dir/naming limit=${ORCATREE_NAMING_TIMEOUT:-30} ticks=0 pid status
+  local reply bare part detail
+  shift
   case $limit in '' | *[!0-9]* | 0) limit=30 ;; esac
   mkdir -p "$dir" || fail naming_failed "couldn't make $dir"
-  # shellcheck disable=SC2059 # the instructions are the format
-  instructions=$(printf "$NAMING_INSTRUCTIONS" "$project_name")
-  (
-    cd "$dir" &&
-      exec claude -p --model "${ORCATREE_NAMING_MODEL:-haiku}" \
-        --no-session-persistence --setting-sources '' --strict-mcp-config --tools '' \
-        --disable-slash-commands --system-prompt "$instructions" -- "${prompt:0:2000}"
-  ) </dev/null >"$run_dir/naming.out" 2>"$run_dir/naming.err" &
+  (cd "$dir" && exec "$@") </dev/null >"$run_dir/naming.out" 2>"$run_dir/naming.err" &
   pid=$!
   naming_pid=$pid
   while kill -0 "$pid" 2>/dev/null; do
@@ -841,7 +848,7 @@ ask_haiku() {
       kill "$pid" 2>/dev/null
       wait "$pid" 2>/dev/null
       naming_pid=''
-      fail naming_failed "haiku didn't name the branch within ${limit}s. Pass --branch <name> to name it yourself"
+      fail naming_failed "$namer didn't name the branch within ${limit}s. Pass --branch <name> to name it yourself"
     fi
     sleep 0.1
     ticks=$((ticks + 1))
@@ -850,27 +857,59 @@ ask_haiku() {
   status=$?
   naming_pid=''
   if [ "$status" != 0 ]; then
-    fail naming_failed "haiku couldn't name the branch: claude exited with status $status ($(trim "$(head -c 300 "$run_dir/naming.err")")). Pass --branch <name> to name it yourself"
+    # Codex prints the whole session on stderr before the error, so the last line is the one
+    # that says what went wrong.
+    # shellcheck disable=SC2016 # $ is sed's last line, not a shell expansion
+    detail=$(sed -n '/[^[:space:]]/h; ${x;p;}' "$run_dir/naming.err")
+    fail naming_failed "$namer couldn't name the branch: $1 exited with status $status ($(trim "${detail:0:300}")). Pass --branch <name> to name it yourself"
   fi
 
   reply=$(lower "$(trim "$(cat "$run_dir/naming.out")")")
-  # The instructions say to leave the key and the project name out, so drop them when haiku put
-  # them in anyway. When dropping one would leave fewer than 2 words, it stays.
+  # The instructions say to leave the key and the project name out, so drop them when the model
+  # put them in anyway. When dropping one would leave fewer than 2 words, it stays.
   for part in "$(lower "$issue_key")" "$(slugify "$project_name")"; do
     [ -n "$part" ] || continue
     bare=$(drop_words "$reply" "$part")
     is_slug "$bare" && reply=$bare
   done
   if ! is_slug "$reply"; then
-    fail naming_failed "haiku's reply isn't a branch slug of 2 to 5 lowercase words: \"$(fit_name "$reply" 80)\". Pass --branch <name> to name it yourself"
+    fail naming_failed "$namer's reply isn't a branch slug of 2 to 5 lowercase words: \"$(fit_name "$reply" 80)\". Pass --branch <name> to name it yourself"
   fi
   branch_slug=$reply
 }
 
-# name_branch: work out the worktree name (and branch) as the lowercased issue key plus haiku's
-# slug: eng-812-weissman-score-panel. --branch skips haiku and names the worktree after the
-# branch's last part. So does --issue without a prompt, because haiku would learn nothing from
-# the prompt the run writes for it. The worktree is then named after the issue alone: eng-812.
+# ask_haiku: name the branch with haiku, for Claude runs. It runs without settings, MCP servers,
+# tools, slash commands or session history, so it's fast and can't touch your setup. Not --bare,
+# which never reads OAuth or the keychain and so would break subscription logins.
+ask_haiku() {
+  ask_namer haiku claude -p --model "${ORCATREE_NAMING_MODEL:-haiku}" \
+    --no-session-persistence --setting-sources '' --strict-mcp-config --tools '' \
+    --disable-slash-commands --system-prompt "$(naming_instructions)" -- "${prompt:0:2000}"
+}
+
+# ask_luna: name the branch with luna, for Codex runs. It runs at low effort in a read-only
+# sandbox, without your config.toml, rules or session files, so it's fast and can't touch your
+# setup. Codex has no flag for a system prompt, so the instructions go in as developer
+# instructions.
+ask_luna() {
+  ask_namer luna codex exec --model "${ORCATREE_CODEX_NAMING_MODEL:-gpt-6-luna}" \
+    -c 'model_reasoning_effort="low"' \
+    -c "developer_instructions=$(json_string "$(naming_instructions)")" \
+    --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check --sandbox read-only \
+    --color never -- "${prompt:0:2000}"
+}
+
+# prompt_slug: put the prompt's branch slug in branch_slug. Each agent's own small model names it.
+prompt_slug() {
+  if [ "$agent" = codex ]; then
+    ask_luna
+  else
+    ask_haiku
+  fi
+}
+
+# name_branch: put the lowercased issue key before the prompt's slug, or use the issue key
+# alone when it stands in for the prompt. An explicit branch uses its last part for the worktree.
 name_branch() {
   if [ -n "$opt_branch" ]; then
     branch=$opt_branch
@@ -884,11 +923,10 @@ name_branch() {
     branch=$branch_slug
     return
   fi
-  # When the known slug isn't a slug, it's ignored and haiku is asked as usual.
   if [ -n "$known_slug" ] && is_slug "$known_slug"; then
     branch_slug=$known_slug
   else
-    ask_haiku
+    prompt_slug
   fi
   [ -n "$issue_key" ] && branch_slug=$(lower "$issue_key")-$branch_slug
   branch=$branch_slug
@@ -983,9 +1021,10 @@ prompt_dir() {
   printf '%s' "$(state_dir)/prompts"
 }
 
-# build_commands <worktree path>: the orca calls that create the worktree and start Claude in it.
+# build_commands <worktree path>: the orca calls that create the worktree and start the agent.
 build_commands() {
-  local worktree_path=$1
+  local worktree_path=$1 prompt_reader image
+  local launch_args=()
   worktree_cmd=(orca worktree create --name "$branch_slug" --project "$project_id" --json)
   if [ "$opt_child" = 1 ]; then
     worktree_cmd+=(--parent-worktree "id:$current_worktree_id")
@@ -997,15 +1036,27 @@ build_commands() {
   [ -n "$opt_branch" ] && worktree_cmd+=(--branch "$opt_branch")
   [ -n "$link_flag" ] && worktree_cmd+=("$link_flag" "$link_value")
 
-  # The prompt is read from its file, so it's passed as one argument however long it is, the
-  # slash command always runs, and quotes in it need no escaping.
-  claude_cmd="claude --name $session --model $opt_model"
-  [ -n "$opt_effort" ] && claude_cmd="$claude_cmd --effort $(shell_quote "$opt_effort")"
-  claude_cmd="$claude_cmd -- \"\$(cat $(shell_quote "$prompt_file"))\""
+  # Read the prompt as one argument and let each agent interpret its own skill syntax.
+  prompt_reader='cat'
+  if [ "$agent" = codex ]; then
+    launch_args=(codex)
+    [ "$opt_model" = codex ] || launch_args+=(--model "${opt_model#codex:}")
+    [ -z "$opt_effort" ] || launch_args+=(-c "model_reasoning_effort=$(json_string "$opt_effort")")
+    for image in ${image_files[@]+"${image_files[@]}"}; do
+      launch_args+=(--image "$image")
+    done
+    if [ -n "$skill" ]; then
+      prompt_reader=$(shell_words sed '1s|^/|$|')
+    fi
+  else
+    launch_args=(claude --name "$session" --model "$opt_model")
+    [ -z "$opt_effort" ] || launch_args+=(--effort "$opt_effort")
+  fi
+  agent_cmd="$(shell_words "${launch_args[@]}") -- \"\$($prompt_reader $(shell_quote "$prompt_file"))\""
 
   terminal_cmd=(orca terminal create --worktree "path:$worktree_path" --title "$session")
   [ "$opt_bg" = 1 ] || terminal_cmd+=(--focus)
-  terminal_cmd+=(--command "$claude_cmd" --json)
+  terminal_cmd+=(--command "$agent_cmd" --json)
 }
 
 # ---------------------------------------------------------------------------------------------
@@ -1041,19 +1092,24 @@ stage_images() {
   done
 }
 
-# write_prompt_file: the session's first prompt, which is "/<skill> <prompt>" with a mode. When the
-# run has images, their copies are listed after it, and Claude reads them from there. The file
-# and the images stay, so a session can be restarted later with the same prompt.
+# write_prompt_file: save the prompt, any image copies and the launch command, so that the session
+# can be started again with the same prompt, model and effort. A mode is recorded as
+# "/<skill> <prompt>" in the file for either agent. Claude reads the image copies from the list of
+# paths after the prompt. Codex gets them as --image attachments instead, so its prompt file has no
+# list.
 write_prompt_file() {
   local dir=${prompt_file%.md}
   # claim_session made sure no earlier run has this folder, so it's this run's alone.
+  mkdir -p "$dir" || fail prompt_file_failed "couldn't make $(tildify "$dir")"
   if [ ${#image_files[@]} -gt 0 ]; then
-    mkdir -p "$dir" && cp "$run_dir/images/"* "$dir/" ||
+    cp "$run_dir/images/"* "$dir/" ||
       fail prompt_file_failed "couldn't copy the images to $(tildify "$dir")"
   fi
+  printf '%s\n' "$agent_cmd" >"$dir/launch-command" ||
+    fail prompt_file_failed "couldn't save the $agent_name command in $(tildify "$dir")"
   {
     printf '%s\n' "${skill:+/$skill }$prompt"
-    if [ ${#image_files[@]} -gt 0 ]; then
+    if [ "$agent" = claude ] && [ ${#image_files[@]} -gt 0 ]; then
       printf '\nAttached images:\n'
       printf '%s\n' "${image_files[@]}"
     fi
@@ -1098,7 +1154,7 @@ wait_for_setup() {
     missing=${missing#, }
     [ -n "$missing" ] || return 0
     if [ "$waited" -ge "$limit" ]; then
-      fail setup_timeout "Orca still hadn't copied $missing from .worktreeinclude after ${limit}s. The worktree is at $worktree_path. To start Claude there yourself: cd $(shell_quote "$worktree_path") && $claude_cmd"
+      fail setup_timeout "Orca still hadn't copied $missing from .worktreeinclude after ${limit}s. The worktree is at $worktree_path. To start $agent_name there yourself: cd $(shell_quote "$worktree_path") && $agent_cmd"
     fi
     [ "$waited" = 0 ] && warn "waiting for Orca to copy $missing into the new worktree"
     sleep 1
@@ -1110,7 +1166,7 @@ wait_for_setup() {
 # left as it is.
 launch() {
   orca_call "${terminal_cmd[@]}" ||
-    fail launch_failed "orca terminal create failed: $orca_error. The worktree is at $worktree_path. To start Claude there yourself: cd $(shell_quote "$worktree_path") && $claude_cmd"
+    fail launch_failed "orca terminal create failed: $orca_error. The worktree is at $worktree_path. To start $agent_name there yourself: cd $(shell_quote "$worktree_path") && $agent_cmd"
   terminal_handle=$(jq -r '.result.terminal.handle // empty' <<<"$orca_out")
 }
 
