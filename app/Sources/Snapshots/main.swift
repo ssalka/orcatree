@@ -35,6 +35,7 @@ func base() -> AppModel.Preview {
         dependencies: [
             Dependency(name: "orca", path: "/opt/homebrew/bin/orca"),
             Dependency(name: "claude", path: "\(home)/.local/bin/claude"),
+            Dependency(name: "codex", path: "/opt/homebrew/bin/codex"),
             Dependency(name: "jq", path: "/usr/bin/jq"),
             Dependency(name: "git", path: "/usr/bin/git"),
             Dependency(name: "yq", path: "/opt/homebrew/bin/yq"),
@@ -316,9 +317,39 @@ stopped.request.prompt = prompt
 states.append(("orca-stopped", stopped))
 
 var missing = base()
-missing.doctor?.dependencies[4] = Dependency(
+missing.doctor?.dependencies[5] = Dependency(
     name: "yq", path: nil, problem: "yq isn't on PATH. Install mikefarah's yq v4 with: brew install yq")
 states.append(("missing-tool", missing))
+
+// Codex is picked under OpenAI. luna names its branches, and the effort is Codex's default.
+func codex() -> AppModel.Preview {
+    var preview = typed()
+    preview.request.model = "codex:gpt-6.2-sol"
+    return preview
+}
+states.append(("codex", codex()))
+
+var codexWorking = codex()
+codexWorking.slug = nil
+codexWorking.phase = .working(.run)
+codexWorking.step = .names
+codexWorking.state = RunState(
+    project: "pied-piper", repo: repo, mode: "grill", skill: "grill-me", issue: "ENG-812", link: link)
+states.append(("codex-working", codexWorking))
+
+var codexDone = base()
+codexDone.phase = .done(
+    RunResult(
+        project: "pied-piper", mode: "grill", skill: "grill-me", issue: "ENG-812",
+        branch: "eng-812-weissman-score-panel", session: "grill-eng-812",
+        worktree: WorktreeReference(id: "r-pied-piper::\(worktreePath)", path: worktreePath),
+        terminal: "term_4f1c2a", promptFile: promptFile, repo: repo, link: link, model: "codex:gpt-6.2-sol"))
+states.append(("codex-done", codexDone))
+
+// A missing codex only blocks a run when Codex is picked.
+var codexMissing = codex()
+codexMissing.doctor?.dependencies[2] = Dependency(name: "codex", path: nil, problem: "codex isn't on PATH")
+states.append(("codex-missing", codexMissing))
 
 @MainActor
 func render(_ view: some View, size: CGSize, dark: Bool, to url: URL) throws {

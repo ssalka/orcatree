@@ -46,6 +46,8 @@ extension AppModel {
             }
         }
         phase = preview.phase
+        // While a run is going, the status line describes the request it started from.
+        if case .working = preview.phase { startedRequest = preview.request }
         step = preview.step
         state = preview.state
         warnings = preview.warnings
