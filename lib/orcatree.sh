@@ -27,7 +27,7 @@
 # The functions below count on these options, so the file sets them for whoever sources it.
 set -u -o pipefail
 
-readonly ORCATREE_VERSION=0.3.1
+readonly ORCATREE_VERSION=0.3.2
 
 # The commands both agents need, besides mikefarah's yq, which check_yq looks at separately.
 readonly REQUIRED_COMMANDS='orca jq git'
