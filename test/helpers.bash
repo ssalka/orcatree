@@ -1,5 +1,6 @@
-# Shared by the bats files. test/fakes comes first on PATH, and HOME, XDG_* and CLAUDE_CONFIG_DIR
-# point into a temp dir, so the tests never touch the real Orca or Claude.
+# Shared by the bats files. test/fakes comes first on PATH, HOME, XDG_* and CLAUDE_CONFIG_DIR
+# point into a temp dir, and CODEX_HOME is unset, so the tests never touch the real Orca, Claude
+# or Codex.
 #
 # shellcheck shell=bash
 
@@ -15,7 +16,7 @@ setup() {
   export CLAUDE_CONFIG_DIR=$HOME/.claude
   export TMPDIR=$ROOT/tmp
   export PATH=$BATS_TEST_DIRNAME/fakes:$PATH
-  unset ORCATREE_DEFAULT_PROJECT ORCATREE_NAMING_MODEL ORCATREE_CODEX_NAMING_MODEL
+  unset CODEX_HOME ORCATREE_DEFAULT_PROJECT ORCATREE_NAMING_MODEL ORCATREE_CODEX_NAMING_MODEL
   unset ORCATREE_NAMING_TIMEOUT
   unset ORCATREE_SETUP_TIMEOUT
   mkdir -p "$FAKE_LOG_DIR" "$FAKE_STATE" "$HOME" "$TMPDIR" "$ROOT/elsewhere" "$ROOT/workspaces"

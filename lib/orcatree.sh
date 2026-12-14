@@ -887,14 +887,41 @@ ask_haiku() {
     --disable-slash-commands --system-prompt "$(naming_instructions)" -- "${prompt:0:2000}"
 }
 
+# The config.toml keys that say how Codex logs in and which provider it calls. luna runs without
+# your config.toml, so it gets these from codex_login_config instead.
+readonly CODEX_LOGIN_KEYS='["cli_auth_credentials_store", "forced_login_method",
+  "forced_chatgpt_workspace_id", "model_provider", "model_providers", "openai_base_url",
+  "chatgpt_base_url"]'
+
+# codex_login_config: print a `key=value` line for `codex -c` for each of CODEX_LOGIN_KEYS that
+# your Codex config.toml sets, with the value in TOML. When there's no config.toml, or yq can't
+# read it, it prints nothing.
+codex_login_config() {
+  local file=${CODEX_HOME:-$HOME/.codex}/config.toml
+  [ -f "$file" ] || return 0
+  # A table goes on one line, as an inline table. A JSON string is also a TOML string.
+  yq -p toml -o json '.' "$file" 2>/dev/null | jq -r --argjson keys "$CODEX_LOGIN_KEYS" '
+    def toml:
+      if type == "object" then "{" + ([to_entries[] | "\(.key | tojson) = \(.value | toml)"] | join(", ")) + "}"
+      elif type == "array" then "[" + (map(toml) | join(", ")) + "]"
+      else tojson end;
+    to_entries[] | select(.key | IN($keys[])) | "\(.key)=\(.value | toml)"' 2>/dev/null
+}
+
 # ask_luna: name the branch with luna, for Codex runs. It runs at low effort in a read-only
 # sandbox, without your config.toml, rules or session files, so it's fast and can't touch your
-# setup. Codex has no flag for a system prompt, so the instructions go in as developer
+# setup. Only the keys that say how to log in and which provider to call are carried over from
+# your config.toml. Codex has no flag for a system prompt, so the instructions go in as developer
 # instructions.
 ask_luna() {
+  local login=() line
+  while IFS= read -r line; do
+    login+=(-c "$line")
+  done < <(codex_login_config)
   ask_namer luna codex exec --model "${ORCATREE_CODEX_NAMING_MODEL:-gpt-6-luna}" \
     -c 'model_reasoning_effort="low"' \
     -c "developer_instructions=$(json_string "$(naming_instructions)")" \
+    ${login[@]+"${login[@]}"} \
     --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check --sandbox read-only \
     --color never -- "${prompt:0:2000}"
 }

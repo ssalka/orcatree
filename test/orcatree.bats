@@ -844,6 +844,36 @@ JSON
   [ -z "$(ls -A "$ROOT/tmp")" ] # and the temp dir is gone afterwards
 }
 
+@test "luna logs in and picks the provider the way your Codex config.toml says" {
+  mkdir -p "$HOME/.codex"
+  cat >"$HOME/.codex/config.toml" <<'TOML'
+notify = ["say", "done"]
+cli_auth_credentials_store = "keyring"
+model_provider = "hooli"
+
+[mcp_servers.github]
+url = "https://api.githubcopilot.com/mcp"
+
+[model_providers.hooli]
+name = "Hooli"
+base_url = "https://llm.hooli.example/v1"
+TOML
+  run dry --model codex 'Fix it'
+  # The -c values after the effort and the instructions.
+  # shellcheck disable=SC2016 # $a is jq's, not the shell's
+  local configs='def configs: [. as $a | range(length) | select($a[.] == "-c") | $a[. + 1]] | .[2:];'
+  jq -e "$configs"' configs == ["cli_auth_credentials_store=\"keyring\"", "model_provider=\"hooli\"",
+    "model_providers={\"hooli\" = {\"name\" = \"Hooli\", \"base_url\" = \"https://llm.hooli.example/v1\"}}"]
+    and index("--ignore-user-config")' "$FAKE_LOG_DIR/codex.log"
+
+  # CODEX_HOME moves the config, as it does for Codex.
+  mkdir -p "$ROOT/codex-home"
+  echo 'openai_base_url = "https://proxy.hooli.example/v1"' >"$ROOT/codex-home/config.toml"
+  : >"$FAKE_LOG_DIR/codex.log"
+  CODEX_HOME=$ROOT/codex-home run dry --model codex 'Fix it'
+  jq -e "$configs"' configs == ["openai_base_url=\"https://proxy.hooli.example/v1\""]' "$FAKE_LOG_DIR/codex.log"
+}
+
 @test "ORCATREE_CODEX_NAMING_MODEL picks the model luna names with" {
   ORCATREE_CODEX_NAMING_MODEL=gpt-6.2-sol run dry --model codex 'Fix it'
   jq -e '.[2] == "gpt-6.2-sol"' "$FAKE_LOG_DIR/codex.log"
