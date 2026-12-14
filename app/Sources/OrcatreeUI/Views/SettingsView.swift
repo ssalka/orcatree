@@ -53,10 +53,13 @@ public struct SettingsView: View {
         .tint(Theme.accent)
     }
 
+    /// Only the picked agent's tools count, as for the header's lamp: an agent you don't use can
+    /// be missing.
     private var toolsNote: String {
         guard let doctor = model.doctor else { return "Looking for them." }
-        return doctor.dependencies.allSatisfy { $0.problem == nil }
-            ? "A run needs Orca, jq, git, yq and the agent you pick. They were all found with your shell's PATH."
+        let agent = model.request.agentCommand
+        return doctor.missingTool(for: agent) == nil
+            ? "A run needs Orca, jq, git, yq and the agent you pick. Everything a \(agent) run needs was found with your shell's PATH."
             : "A run needs Orca, jq, git, yq and the agent you pick. After installing a tool, come back to this window to check again."
     }
 

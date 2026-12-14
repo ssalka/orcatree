@@ -351,8 +351,16 @@ var codexMissing = codex()
 codexMissing.doctor?.dependencies[2] = Dependency(name: "codex", path: nil, problem: "codex isn't on PATH")
 states.append(("codex-missing", codexMissing))
 
+// The settings window, and its tools without codex while Claude is picked, which doesn't block a
+// run. The tools are below the fold, so that one is scrolled to the end.
+var settingsCodexMissing = base()
+settingsCodexMissing.doctor?.dependencies[2] = Dependency(name: "codex", path: nil, problem: "codex isn't on PATH")
+let settingsStates: [(name: String, preview: AppModel.Preview, scrolled: Bool)] = [
+    ("settings", base(), false), ("settings-codex-missing", settingsCodexMissing, true),
+]
+
 @MainActor
-func render(_ view: some View, size: CGSize, dark: Bool, to url: URL) throws {
+func render(_ view: some View, size: CGSize, dark: Bool, scrolledToEnd: Bool = false, to url: URL) throws {
     let hosting = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
     hosting.frame = NSRect(origin: .zero, size: size)
     let window = NSWindow(
@@ -362,6 +370,13 @@ func render(_ view: some View, size: CGSize, dark: Bool, to url: URL) throws {
     hosting.layoutSubtreeIfNeeded()
     // Give SwiftUI a moment to finish what it does after the first layout.
     RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+    if scrolledToEnd, let scrollView = firstScrollView(in: hosting), let document = scrollView.documentView {
+        let clip = scrollView.contentView
+        let end = document.isFlipped ? max(0, document.frame.height - clip.bounds.height) : 0
+        clip.scroll(to: NSPoint(x: 0, y: end))
+        scrollView.reflectScrolledClipView(clip)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+    }
     guard let bitmap = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else {
         throw CocoaError(.fileWriteUnknown)
     }
@@ -370,6 +385,12 @@ func render(_ view: some View, size: CGSize, dark: Bool, to url: URL) throws {
         throw CocoaError(.fileWriteUnknown)
     }
     try png.write(to: url)
+}
+
+@MainActor
+func firstScrollView(in view: NSView) -> NSScrollView? {
+    if let scrollView = view as? NSScrollView { return scrollView }
+    return view.subviews.lazy.compactMap { firstScrollView(in: $0) }.first
 }
 
 @MainActor
@@ -391,10 +412,11 @@ try MainActor.assumeIsolated {
                 ContentView(model: model(showing: state.preview)), size: CGSize(width: 960, height: 640),
                 dark: dark, to: folder.appendingPathComponent("\(state.name)\(suffix).png"))
         }
-        if only == nil || only == "settings" {
+        for state in settingsStates where only == nil || only == state.name {
             try render(
-                SettingsView(model: model(showing: base())), size: CGSize(width: 620, height: 640),
-                dark: dark, to: folder.appendingPathComponent("settings\(suffix).png"))
+                SettingsView(model: model(showing: state.preview)), size: CGSize(width: 620, height: 640),
+                dark: dark, scrolledToEnd: state.scrolled,
+                to: folder.appendingPathComponent("\(state.name)\(suffix).png"))
         }
     }
 }
