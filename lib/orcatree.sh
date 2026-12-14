@@ -857,10 +857,14 @@ ask_namer() {
   status=$?
   naming_pid=''
   if [ "$status" != 0 ]; then
-    # Codex prints the whole session on stderr before the error, so the last line is the one
-    # that says what went wrong.
-    # shellcheck disable=SC2016 # $ is sed's last line, not a shell expansion
-    detail=$(sed -n '/[^[:space:]]/h; ${x;p;}' "$run_dir/naming.err")
+    if [ "$1" = codex ]; then
+      # Codex prints the whole session on stderr before the error, so the last line is the one
+      # that says what went wrong.
+      # shellcheck disable=SC2016 # $ is sed's last line, not a shell expansion
+      detail=$(sed -n '/[^[:space:]]/h; ${x;p;}' "$run_dir/naming.err")
+    else
+      detail=$(head -c 300 "$run_dir/naming.err")
+    fi
     fail naming_failed "$namer couldn't name the branch: $1 exited with status $status ($(trim "${detail:0:300}")). Pass --branch <name> to name it yourself"
   fi
 

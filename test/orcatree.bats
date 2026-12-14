@@ -813,10 +813,10 @@ JSON
   done
 }
 
-@test "a failed haiku call stops the run" {
+@test "a failed haiku call stops the run with the start of what Claude printed" {
   FAKE_CLAUDE_FAIL=1 run orcatree --dry-run 'Fix it'
   [ "$status" -eq 2 ]
-  [[ $output == *"haiku couldn't name the branch: claude exited with status 1 (fake claude was told to fail)"* ]]
+  [[ $output == *"haiku couldn't name the branch: claude exited with status 1 (fake claude was told to fail"$'\n'"Run claude doctor to check your setup)"* ]]
 }
 
 @test "a haiku call that times out is killed and stops the run" {
