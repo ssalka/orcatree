@@ -12,7 +12,7 @@
 #   orcatree-bridge modes [options]       the modes available, as `orcatree --help --json` lists
 #   orcatree-bridge worktrees [options]   the project's worktrees, to pick a parent for --child
 #   orcatree-bridge issue [options]       the issue reference in the prompt. It needs no Orca
-#   orcatree-bridge name [options]        haiku's branch slug for the prompt, without the key
+#   orcatree-bridge name [options]        the branch slug for the prompt, without the issue key
 #   orcatree-bridge plan [--slug <slug>] [options]   a dry run
 #   orcatree-bridge run [--slug <slug>] [options]    a run
 #
@@ -23,8 +23,8 @@
 # means.
 #
 # Only the bridge takes --slug, and only as the first option. It's a slug that `name` gave for the
-# same prompt, project and --issue. The plan or run uses it instead of asking haiku again, so the
-# branch is the one the app showed while you typed.
+# same prompt, project and --issue. The plan or run uses it instead of asking the naming model
+# again, so the branch is the one the app showed while you typed.
 #
 # Events:
 #
@@ -32,13 +32,13 @@
 #                                                 what the run has worked out so far
 #   {"event":"warning","message":"…"}
 #   {"event":"error","error":{"code":"…","message":"…"},"worktree":{…},"exit":1,"step":"…",
-#    "command":"cd … && claude …"}
+#    "command":"cd … && <agent> …"}
 #
 # The last line of a command that worked is an event named after what it returns: doctor, opened,
 # projects, modes, worktrees, issue, name, plan or result. When a command fails, the last line is
 # the error event. Its "exit" is the exit status, which is the command line's: 2 when nothing was
-# created, 1 after Orca was asked to create the worktree. When the worktree exists but Claude didn't
-# start in it, "command" is the command that starts Claude there by hand.
+# created, 1 after Orca was asked to create the worktree. When the agent fails to start,
+# "command" is the command that starts it in the worktree by hand.
 #
 # A TERM or INT signal stops a plan or run between two steps, and that's reported as an error with
 # the code "stopped". A run whose reader has gone away isn't stopped. It finishes.
@@ -75,7 +75,7 @@ current_step=''
 
 # emit <JSON>: print one event. When the write fails, whoever was reading the events has gone
 # away, as the app does when it's quit. From then on the events go nowhere, and a run carries on
-# to the end, because dying here could leave a worktree with no Claude in it.
+# to the end, because dying here could leave a worktree without a session.
 emit() {
   printf '%s\n' "$1" && return
   exec >/dev/null
@@ -93,9 +93,9 @@ report_failure() {
   [ "$orca_asked_to_create" = 1 ] && status=1
   event=$(printf '{"event":"error",%s,"exit":%s' "$(error_fields "$1" "$2")" "$status")
   [ -n "$current_step" ] && event=$event,\"step\":$(json_string "$current_step")
-  # Once the worktree and the prompt file exist, Claude can still be started there by hand.
-  if [ -n "$worktree_path" ] && [ -f "$prompt_file" ]; then
-    event=$event,\"command\":$(json_string "cd $(shell_quote "$worktree_path") && $claude_cmd")
+  # When the prompt is ready, the agent can still be started there by hand.
+  if [ -n "$worktree_path" ] && [ "$prompt_written" = 1 ]; then
+    event=$event,\"command\":$(json_string "cd $(shell_quote "$worktree_path") && $agent_cmd")
   fi
   emit "$event}"
 }
@@ -152,10 +152,10 @@ stop() {
     fail stopped 'stopped before anything was created'
   elif [ -z "$worktree_path" ]; then
     fail stopped 'stopped while Orca was creating the worktree, so look for it in Orca'
-  elif [ -f "$prompt_file" ]; then
-    fail stopped "stopped before Claude started. The worktree is at $worktree_path. To start Claude there yourself: cd $(shell_quote "$worktree_path") && $claude_cmd"
+  elif [ "$prompt_written" = 1 ]; then
+    fail stopped "stopped before $agent_name started. The worktree is at $worktree_path. To start $agent_name there yourself: cd $(shell_quote "$worktree_path") && $agent_cmd"
   else
-    fail stopped "stopped before Claude started. The worktree is at $worktree_path"
+    fail stopped "stopped before $agent_name started. The worktree is at $worktree_path"
   fi
 }
 
@@ -167,7 +167,7 @@ stop() {
 cmd_doctor() {
   local cmd path problem sep='' orca_state=unknown
   printf '{"event":"doctor","version":%s,"dependencies":[' "$(json_string "$ORCATREE_VERSION")"
-  for cmd in $REQUIRED_COMMANDS yq; do
+  for cmd in orca claude codex jq git yq; do
     path=$(command -v "$cmd" 2>/dev/null) || path=''
     problem=''
     [ -n "$path" ] || problem="$cmd isn't on PATH"
@@ -241,9 +241,7 @@ cmd_issue() {
   printf '{"event":"issue","issue":%s,"link":%s}\n' "$(json_or_null "$issue_key")" "$link"
 }
 
-# name: ask haiku for the prompt's branch slug, the way a run would, so the app can show the
-# branch while you type. When the prompt changes in the meantime, the app sends TERM, which stops
-# haiku.
+# name: work out the prompt's branch slug the way a run would, so the app can show it as you type.
 cmd_name() {
   trap stop TERM INT
   parse_args "$@"
@@ -252,12 +250,12 @@ cmd_name() {
   fi
   prompt=$(trim "$prompt")
   [ -n "$prompt" ] || fail usage 'no prompt to name'
-  need orca jq claude
+  need orca jq "$agent"
   make_run_dir
-  # haiku is told the project's name, so it can leave it out.
+  # The naming model is told the project's name, so it can leave it out.
   resolve_project
   find_issue
-  ask_haiku
+  prompt_slug
   printf '{"event":"name","slug":%s}\n' "$(json_string "$branch_slug")"
 }
 

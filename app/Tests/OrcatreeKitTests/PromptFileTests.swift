@@ -45,6 +45,24 @@ final class PromptFileTests: XCTestCase {
         XCTAssertEqual(entry("Fix it").parts.images, [])
     }
 
+    func testWithoutAListTheImagesAreTheCopiesInTheSessionsFolder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("prompts-\(UUID().uuidString)")
+        let session = folder.appendingPathComponent("lead-eng-812")
+        try FileManager.default.createDirectory(at: session, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try "Fix the score panel\n".write(
+            to: folder.appendingPathComponent("lead-eng-812.md"), atomically: true, encoding: .utf8)
+        for name in ["10.gif", "2.jpg", "1.png", "launch-command", "notes.txt"] {
+            try "x".write(to: session.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        let file = try XCTUnwrap(PromptFile.load(from: folder).first)
+        XCTAssertEqual(file.promptText, "Fix the score panel")
+        // The folder as the listing gives it, with /var resolved to /private/var.
+        let listed = file.url.deletingPathExtension()
+        XCTAssertEqual(file.images, ["1.png", "2.jpg", "10.gif"].map { listed.appendingPathComponent($0).path })
+        XCTAssertEqual(file.parts.images, file.images)
+    }
+
     func testTheRestartCommandIsTheOneTheLibraryLaunches() {
         XCTAssertEqual(
             entry("x").restartCommand, #"claude --name grill-eng-812 -- "$(cat /p/grill-eng-812.md)""#)

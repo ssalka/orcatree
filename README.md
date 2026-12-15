@@ -1,7 +1,7 @@
 # orcatree
 
 `orcatree` takes one prompt and turns it into a new [Orca](https://github.com/stablyai/orca)
-worktree with a named Claude Code session already working on it. From there you carry on in Orca.
+worktree with a Claude Code or Codex session already working on it. From there you carry on in Orca.
 
 https://github.com/user-attachments/assets/e1e8f962-d1bd-44ab-9a53-69c20014dbba
 
@@ -11,18 +11,16 @@ orcatree --grill "Rework the Weissman score panel on the upload page (ENG-812)"
 # → Claude session grill-eng-812, started with "/grill-me Rework the Weissman score panel …"
 ```
 
-It finds the issue key in the prompt and links the worktree to it, asks haiku for a short branch
-name, and gives the session a name you can type when one session messages another. When a mode
-is set, the prompt starts with that mode's slash command. It's written in bash for the bash 3.2
-that macOS ships, and it starts Claude only. There's a [macOS app](#the-app) too, which does the
-same from a window.
+It finds the issue key in the prompt, links the worktree to it, and names the branch. When you
+pick a mode, the session starts with that mode's skill. The CLI runs on the Bash 3.2 that ships
+with macOS. You can also launch a session from the [macOS app](#the-app).
 
 `orcatree` is unofficial and not affiliated with Stably, the makers of Orca.
 
 ## Install
 
-You need Orca, Claude Code, `jq` and [mikefarah's `yq`](https://github.com/mikefarah/yq) v4. The
-Python `yq` has the same name but won't work.
+You need Orca, Git, `jq`, [mikefarah's `yq`](https://github.com/mikefarah/yq) v4, and the CLI
+for the agent you pick. Use `claude` for Anthropic or `codex` for OpenAI.
 
 ```sh
 brew install jq yq
@@ -49,14 +47,15 @@ orcatree [options] --issue <key>
 
   --project <name>   Orca project, matched exactly or by unique prefix
   --<mode>           a mode from your config or the repo's .orcatree.yaml (e.g. --grill)
-  --skill <name>     start with /<name> without defining a mode
+  --skill <name>     start with a skill without defining a mode
   --issue <key>      use this issue key instead of the one found in the prompt. On its own,
                      it stands in for the prompt
-  --branch <name>    use this branch name and skip haiku
+  --branch <name>    use this branch name instead of naming it from the prompt
   --base <ref>       base ref for the worktree (Orca's repo default otherwise)
-  --model <name>     Claude's model: fable, opus or sonnet (default opus)
-  --effort <level>   effort for the Claude session
-  --image <file>     a PNG, JPEG, GIF or WebP image for Claude to see with the prompt. Repeat it
+  --model <name>     fable, opus or sonnet for Claude (default opus). Use codex for Codex's
+                     configured default, or codex:<model> to pick its model
+  --effort <level>   effort for the session
+  --image <file>     a PNG, JPEG, GIF or WebP image for the agent to see with the prompt. Repeat it
                      for more than one
   --bg               don't switch Orca to the new worktree
   --child            nest the worktree under the one you're in (top level otherwise)
@@ -68,14 +67,17 @@ orcatree [options] --issue <key>
 
 When there's no prompt argument and stdin isn't a terminal, the prompt is read from stdin, so
 `pbpaste | orcatree --grill` works. An argument always wins over stdin. Words after `--` are part
-of the prompt even when they look like options. When you pass `--issue` without a prompt, Claude
+of the prompt even when they look like options. When you pass `--issue` without a prompt, the agent
 is told "You have been assigned issue ENG-812", and the branch is named after the issue alone.
 
-Claude Code has no flag that attaches an image to a session's first prompt, so `--image` works
-the way giving Claude an image's path does. The run copies each image next to the session's
-prompt file and lists the copies after the prompt, and Claude opens them with its Read tool.
-Because they're copies, you can delete a screenshot once it's in a run. Reading a file outside the
-worktree can need your approval, so the session may ask before it looks at the images.
+The run copies each image next to the session's prompt file. Codex receives those copies as
+attachments. Claude receives their paths in the prompt and opens them with its Read tool, which
+may ask before reading files outside the worktree.
+
+```sh
+orcatree --model codex "Rework the score panel (ENG-812)"
+orcatree --model codex:gpt-6.2-sol --effort high "Rework the score panel (ENG-812)"
+```
 
 With the modes from [`examples/config.yaml`](examples/config.yaml):
 
@@ -125,7 +127,7 @@ its tooltip names the flag.
 | project                            | `--project`. The window opens on the project you used last, then on `ORCATREE_DEFAULT_PROJECT` |
 | mode keys                          | `--<mode>`, and `other` is `--skill`, for a skill you haven't made a mode for. A second click turns a key off, and with no key on, the prompt goes in as it is |
 | prompt                             | The prompt. `paste` replaces it with the clipboard, like `pbpaste \| orcatree`, and `save draft` keeps it to run later (see [drafts](#drafts)). It can stay empty when the issue field names an issue. Images dropped or pasted on it are `--image` (see [images](#images)) |
-| model, effort                      | The flags of the same names                                 |
+| model, effort                      | The flags of the same names. Pick Claude under **Anthropic** or Codex under **OpenAI** |
 | parent                             | `--child`, nested under the worktree you pick               |
 | issue, branch, base                | The flags of the same names                                 |
 | run in background                  | `--bg`                                                      |
@@ -134,10 +136,11 @@ its tooltip names the flag.
 
 - **plan** shows the project, mode, issue, branch and session name. Each of the four things a run
   names has a colour, and the control that sets it carries the same colour. The issue is found
-  while you type. Once the prompt has three words, haiku names the branch whenever you pause for
-  a second, and the empty branch field shows that name too. A dry run or run then uses that name
-  instead of asking haiku again. During a run, the names fill in as each step reports, and the
-  eight lamps at the bottom are the eight steps of [a run](#what-a-run-does).
+  while you type. Once the prompt has three words, the branch is named whenever you pause for a
+  second: by haiku when Claude is picked, and by luna when Codex is. The empty branch field shows
+  that name too. A dry run or run then uses that name instead of asking again. During a run, the
+  names fill in as each step reports, and the eight lamps at the bottom are the eight steps of
+  [a run](#what-a-run-does).
 - **json** is what `--json` prints for the last dry run or run.
 - **cli** is the same request as an `orcatree` command. After a dry run it also lists the `orca`
   calls a run would make.
@@ -146,27 +149,27 @@ its tooltip names the flag.
   editor, and each of those rows can copy the command that restarts its session. When no mode
   starts the prompt's skill, `other` takes it.
 
-`dry run` (⌘D) is `--dry-run`, and `run` (⌘↩) creates the worktree and starts Claude. While
+`dry run` (⌘D) is `--dry-run`, and `run` (⌘↩) creates the worktree and starts the selected agent. While
 either is going, `stop` (⌘.) ends it between two steps, and the screen then says whether a
 worktree already exists. When a run fails, the screen shows the error, and the control the error
 is about gets a red outline. When it fails after the worktree was created, the screen also offers
-the command that starts Claude there by hand. Quitting the app doesn't stop a run that's going:
+the command that starts the agent there by hand. Quitting the app doesn't stop a run that's going:
 it finishes on its own.
 
-Once a run has started Claude, the controls start over for the next prompt, and only the project
+Once a run has started the agent, the controls start over for the next prompt, and only the project
 stays. The screen keeps the run's result until you change something.
 
 Settings (⌘,) has the [environment variables](#environment), where each tool was found, and the
 modes of the selected project with the file each one comes from, which is what `--help` lists.
 
 An app opened from Finder doesn't get your shell's PATH. So when it starts, the app asks your
-login shell for its environment. That's how it finds `orca`, `claude`, `jq` and `yq`, and it's
+login shell for its environment. That's how it finds Orca, the agent CLI, and the other tools. It's
 why a variable you export in your shell profile applies in the app as well. A value set in
 Settings wins over the shell's.
 
 ### Images
 
-To give Claude a screenshot or another image, drop it on the prompt, or paste it into the text.
+To attach a screenshot or another image, drop it on the prompt or paste it into the text.
 The images sit in a row along the bottom of the prompt, and a run passes each one as `--image`.
 Dragging or pasting anything else, such as text, works the way it did before. When the prompt
 runs long enough to reach the row, the text fades out above it, which says there's more to
@@ -207,11 +210,11 @@ those checks, it leaves nothing behind.
    or a project's main checkout. When you're outside every registered repo,
    `ORCATREE_DEFAULT_PROJECT` applies. Otherwise the run stops and lists the projects.
 3. **Mode.** Modes come from your config and from the project's `.orcatree.yaml` (see
-   [Config](#config)). Only one mode can start a run, counting `--skill`. That's because only one
-   slash command can start the prompt, and these skills usually set `disable-model-invocation`,
-   so Claude couldn't start a second one itself. The mode's skill has to exist in
+   [Config](#config)). Only one mode can start a run, counting `--skill`. For Claude, the mode
+   becomes a slash command and the skill has to exist in
    `~/.claude/skills`, `~/.claude/commands`, the repo's `.claude/skills` or `.claude/commands`, or
-   in an installed plugin for a `plugin:skill` name.
+   in an installed plugin for a `plugin:skill` name. For Codex, the mode becomes a `$skill`
+   mention, which Codex resolves using its own skill configuration.
 4. **Issue.** The first issue reference in the prompt is linked to the worktree, unless `--issue`
    gives one:
    - A Linear URL or a bare key such as `ENG-812` gives the issue key, and is linked with
@@ -224,13 +227,13 @@ those checks, it leaves nothing behind.
    `--child`, and Orca switches to it unless you pass `--bg`. The branch is read back from Orca's
    reply, because Orca adds a numeric suffix when the name is taken.
 7. **Setup.** Orca copies the files listed in `.worktreeinclude` after the worktree is created,
-   and a Claude session that starts before then misses them (an `.mcp.json`, say). So `orcatree`
+   and a session that starts before then can miss them. So `orcatree`
    waits until each of those files is in the new worktree. Like Orca, it only counts literal paths
    that exist in the main checkout and are gitignored there, skipping globs and negations. When
-   the files still aren't there after 60s, the run stops and prints the command to start Claude
+   the files still aren't there after 60s, the run stops and prints the command to start the agent
    by hand.
-8. **Launch.** Claude starts in a new Orca terminal in the worktree. It runs on opus unless you
-   pass `--model fable` or `--model sonnet`:
+8. **Launch.** The selected agent starts in a new Orca terminal in the worktree. For Claude,
+   orcatree sets the session name and defaults to opus.
 
    ```sh
    claude --name grill-eng-812 --model opus -- "$(cat ~/.local/state/orcatree/prompts/grill-eng-812.md)"
@@ -239,7 +242,7 @@ those checks, it leaves nothing behind.
    The prompt file is `/<skill> <prompt>` with a mode. Because Claude reads the prompt from that
    file, the prompt arrives as one argument however long it is, the slash command always runs,
    and quotes in the prompt need no escaping. With `--image`, the images are copied into a folder
-   named after the session, next to its prompt file, and the prompt file lists them after the
+   named after the session, next to its prompt file, and Claude's prompt file lists them after the
    prompt:
 
    ```
@@ -249,28 +252,40 @@ those checks, it leaves nothing behind.
    /Users/richard/.local/state/orcatree/prompts/grill-eng-812/1.png
    ```
 
-   The file and the images stay after the run, so you can restart the session later with the
-   same prompt. Orca's sidebar shows the session's status as usual.
+   For Codex, orcatree uses the session name as the Orca terminal title and starts the
+   interactive CLI. Codex gets the image copies as `--image` attachments, so its prompt file
+   doesn't list them.
+
+   The prompt file, the images and the launch command stay after the run, so you can start the
+   session again with the same prompt, model and effort. The launch command is in a file named
+   `launch-command` in the session's folder.
 
 Finally it prints the worktree path, branch, session name and terminal handle.
 
 ## Naming
 
-**Branches** are the lowercased issue key plus a slug from haiku: `eng-812-weissman-score-panel`.
-Without a key, the slug is the whole name. The slug has to be 2–5 lowercase words joined by
-hyphens and at most 40 characters. When haiku's reply isn't one, or the call fails or takes more
-than 30s, the run stops rather than repairing the reply. `--branch` skips haiku. So does
-`--issue` without a prompt, because haiku would have nothing to go on, and the branch is then the
-lowercased key alone: `eng-812`.
+**Branches** are the lowercased issue key plus a slug, such as `eng-812-weissman-score-panel`.
+A small model names the slug from the prompt: haiku for Claude runs, and luna (`gpt-6-luna`) for
+Codex runs. Without a key, the slug is the whole name. The slug has to be 2–5 lowercase words
+joined by hyphens and at most 40 characters. When the model's reply isn't one, or the call fails
+or takes more than 30s, the run stops rather than repairing the reply. `--branch` skips naming.
+So does `--issue` without a prompt, because the model would have nothing to go on, and the branch
+is then the lowercased key alone: `eng-812`.
 
-The worktree already shows which project it's in, so haiku is told the project's name and asked to
-leave it out of the slug. When haiku includes the project name or the issue key anyway, it's
+The worktree already shows which project it's in, so the model is told the project's name and
+asked to leave it out of the slug. When it includes the project name or the issue key anyway, it's
 removed from the slug. The one exception is when removing it would leave fewer than 2 words.
 
 Haiku runs in an empty temp dir with `--setting-sources ''`, `--strict-mcp-config`, no tools, no
 slash commands and no session persistence, so it's quick and doesn't touch your setup or session
 history. It doesn't use `--bare`, because `--bare` never reads OAuth or the keychain, and so it
 would break subscription logins.
+
+Luna runs in the same kind of temp dir through `codex exec`, at low effort and in a read-only
+sandbox, with `--ephemeral`, `--ignore-user-config` and `--ignore-rules`. So it's quick, it
+doesn't load your MCP servers or the rest of your `config.toml`, and it leaves no session behind.
+Codex has no flag for a system prompt, so the naming instructions go in as
+`developer_instructions`.
 
 **Sessions** are named `<prefix>-<key>` when there's an issue key and `<prefix>-<slug>` when there
 isn't. The prefix comes from the mode, and it's `lead` when there's no mode. With `--skill` it's the
@@ -310,15 +325,16 @@ modes:
 
 ### Environment
 
-| Variable                   | Effect                                                             |
-| -------------------------- | ------------------------------------------------------------------ |
-| `ORCATREE_DEFAULT_PROJECT` | The project to use when you're outside every registered repo       |
-| `ORCATREE_NAMING_MODEL`    | The model that names branches (default `haiku`)                    |
-| `ORCATREE_NAMING_TIMEOUT`  | Seconds to wait for the branch name (default 30)                   |
-| `ORCATREE_SETUP_TIMEOUT`   | Seconds to wait for the `.worktreeinclude` files (default 60)      |
-| `XDG_CONFIG_HOME`          | Where your config lives (default `~/.config`)                      |
-| `XDG_STATE_HOME`           | Where prompt files, drafts and the app's images go, under `orcatree` (`~/.local/state`) |
-| `CLAUDE_CONFIG_DIR`        | Where your skills, commands, plugins and sessions are (`~/.claude`) |
+| Variable                      | Effect                                                             |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `ORCATREE_DEFAULT_PROJECT`    | The project to use when you're outside every registered repo       |
+| `ORCATREE_NAMING_MODEL`       | The model that names branches for Claude runs (default `haiku`)    |
+| `ORCATREE_CODEX_NAMING_MODEL` | The model that names branches for Codex runs (default `gpt-6-luna`) |
+| `ORCATREE_NAMING_TIMEOUT`     | Seconds to wait for the branch name (default 30)                   |
+| `ORCATREE_SETUP_TIMEOUT`      | Seconds to wait for the `.worktreeinclude` files (default 60)      |
+| `XDG_CONFIG_HOME`             | Where your config lives (default `~/.config`)                      |
+| `XDG_STATE_HOME`              | Where prompt files, drafts and the app's images go, under `orcatree` (`~/.local/state`) |
+| `CLAUDE_CONFIG_DIR`           | Where your skills, commands, plugins and sessions are (`~/.claude`) |
 
 ## `--json` and exit codes
 
@@ -373,9 +389,9 @@ ORCATREE_TEST_BASH=/bin/bash bats test     # under macOS's bash 3.2
 shellcheck -x bin/orcatree libexec/orcatree-bridge install.sh app/build.sh test/fakes/* test/helpers.bash test/*.bats
 ```
 
-The tests put fake `orca` and `claude` commands (`test/fakes`) first on PATH. Those answer from
+The tests put fake `orca`, `claude` and `codex` commands (`test/fakes`) first on PATH. Those answer from
 `test/fixtures` and log every call. `HOME`, `XDG_*` and `CLAUDE_CONFIG_DIR` point into a temp dir,
-so the tests never touch the real Orca or Claude. CI runs ShellCheck, then the tests under bash 5
+so the tests never touch the real Orca or agents. CI runs ShellCheck, then the tests under bash 5
 on Linux and under `/bin/bash` 3.2 on macOS, because ShellCheck can't catch bash 4 features.
 
 The app is a Swift package in `app/`, and it decides nothing about a run itself. `OrcatreeKit`

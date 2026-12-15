@@ -11,7 +11,7 @@ final class BridgeTests: XCTestCase {
         }
         XCTAssertNil(doctor.problem)
         XCTAssertEqual(doctor.orca, .running)
-        XCTAssertEqual(doctor.dependencies.map(\.name), ["orca", "claude", "jq", "git", "yq"])
+        XCTAssertEqual(doctor.dependencies.map(\.name), ["orca", "claude", "codex", "jq", "git", "yq"])
         XCTAssertEqual(doctor.promptDir, world.promptFolder.path)
     }
 

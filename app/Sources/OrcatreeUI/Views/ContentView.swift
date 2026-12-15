@@ -79,14 +79,14 @@ private struct HeaderBar: View {
     @ViewBuilder private var tools: some View {
         if let doctor = model.doctor {
             // A missing tool is named, and its lamp is hollow, so it isn't told by colour alone.
-            if let missing = doctor.dependencies.first(where: { $0.problem != nil }) {
+            if let missing = doctor.missingTool(for: model.request.agentCommand) {
                 StatusLamp(
                     label: "\(missing.name) missing", color: nil, edge: Theme.redOnBody,
                     help: missing.problem ?? "")
             } else {
                 StatusLamp(
                     label: "tools", color: Channel.mode.color,
-                    help: "orca, claude, jq, git and yq are all on PATH")
+                    help: "orca, \(model.request.agentCommand), jq, git and yq are all on PATH")
             }
         }
     }
@@ -131,7 +131,7 @@ private struct ControlsColumn: View {
                 prompt.gridCellColumns(3)
             }
             GridRow {
-                claudeModel
+                sessionModel
                 effort
                 parent
             }
@@ -141,14 +141,15 @@ private struct ControlsColumn: View {
                     placeholder: "from the prompt",
                     problem: model.issueProblem != nil || model.problemField == .issue,
                     help: model.issueProblem
-                        ?? "--issue: use this key instead of the one found in the prompt. Without a prompt, Claude is told it has been assigned the issue")
-                // When the field is empty, it shows the branch haiku named while you typed.
+                        ?? "--issue sets the issue key. With an empty prompt, the agent is told it has been assigned the issue.")
+                // When the field is empty, it shows the branch name worked out from the prompt.
                 FieldBox(
                     label: "branch", channel: .names, text: $model.request.branch,
                     placeholder: model.expectedBranch
-                        ?? (model.issueNamesBranch ? "named after the issue" : "named by haiku"),
+                        ?? (model.issueNamesBranch ? "named after the issue"
+                            : model.request.usesCodex ? "named by luna" : "named by haiku"),
                     problem: model.problemField == .branch,
-                    help: "--branch: use this branch name and skip haiku")
+                    help: "--branch sets the branch name")
                 FieldBox(
                     label: "base", text: $model.request.base, placeholder: "the repo's default",
                     problem: model.problemField == .base,
@@ -199,7 +200,7 @@ private struct ControlsColumn: View {
                 addImages: { model.addImages($0.sources, failed: $0.failed) },
                 removeImage: { model.removeImage($0) })
                 .frame(minHeight: 120, maxHeight: .infinity)
-                .help("--image: drop or paste images here, and Claude sees them with the prompt")
+                .help("Drop or paste images here to include them with the prompt")
         }
     }
 
@@ -297,12 +298,19 @@ private struct ControlsColumn: View {
 
     /// The names --model takes. A run without the flag uses opus, so that's what the control shows
     /// until another is picked.
-    private var claudeModel: some View {
+    private var sessionModel: some View {
         let picked = model.request.model.isEmpty ? "opus" : model.request.model
+        let items = [
+            PopupItem(id: "fable", title: "fable", section: "Anthropic"),
+            PopupItem(id: "opus", title: "opus"),
+            PopupItem(id: "sonnet", title: "sonnet"),
+            PopupItem(id: "codex", title: "Codex default", separated: true, section: "OpenAI"),
+            PopupItem(id: "codex:gpt-6.2-sol", title: "GPT-6.2 Sol"),
+            PopupItem(id: "codex:gpt-6.2-astra", title: "GPT-6.2 Astra"),
+        ]
         return PopupBox(
-            label: "model", value: picked,
-            items: ["fable", "opus", "sonnet"].map { PopupItem(id: $0, title: $0) },
-            selection: picked, help: "--model: Claude's model for the session, opus unless you pick another"
+            label: "model", value: items.first { $0.id == picked }?.title ?? picked,
+            items: items, selection: picked, help: "--model sets the agent and model for the session"
         ) { name in
             model.request.model = name
         }
@@ -310,12 +318,13 @@ private struct ControlsColumn: View {
 
     private var effort: some View {
         let levels = ["low", "medium", "high", "xhigh", "max"]
+        let providerDefault = "\(model.request.agentCommand)'s default"
         return PopupBox(
-            label: "effort", value: model.request.effort.isEmpty ? "claude's default" : model.request.effort,
+            label: "effort", value: model.request.effort.isEmpty ? providerDefault : model.request.effort,
             isPlaceholder: model.request.effort.isEmpty,
-            items: [PopupItem(id: "", title: "claude's default")]
+            items: [PopupItem(id: "", title: providerDefault)]
                 + levels.enumerated().map { PopupItem(id: $1, title: $1, separated: $0 == 0) },
-            selection: model.request.effort, help: "--effort: the effort for the Claude session"
+            selection: model.request.effort, help: "--effort sets the effort for the session"
         ) { level in
             model.request.effort = level
         }
@@ -344,7 +353,7 @@ private struct DraftTag: View {
             .padding(.horizontal, 5)
             .frame(height: 15)
             .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Theme.line, lineWidth: 1))
-            .help("The prompt and its options came from a draft. Saving updates the draft, and a run that starts Claude deletes it")
+            .help("Saving updates this draft. When a run launches the agent, the draft is deleted.")
     }
 }
 
@@ -396,7 +405,7 @@ private struct ScreenColumn: View {
                     }
                     .buttonStyle(KeyStyle(kind: .accent, height: 40, expands: true))
                     .disabled(!model.canStart)
-                    .help("Create the worktree and start Claude in it")
+                    .help("Create the worktree and start \(model.request.agentCommand) in it")
                 }
             }
         }

@@ -52,12 +52,13 @@ private struct PlanPage: View {
                 ReadoutRow(
                     label: "issue", channel: .issue, value: readout.issue ?? (readout.link == nil ? nil : "linked"),
                     detail: linkDetail(readout), empty: "none", working: model.activeStep == .issue)
-                // While you type, the branch blinks as haiku names the prompt again.
+                // While you type, the branch blinks while the new name is worked out.
                 ReadoutRow(
                     label: "branch", channel: .names, value: readout.branch,
-                    empty: model.issueNamesBranch ? "the issue names it" : "haiku names it",
+                    empty: model.issueNamesBranch ? "the issue names it"
+                        : model.request.usesCodex ? "luna names it" : "haiku names it",
                     working: model.activeStep == .names && readout.branch == nil || model.isNaming)
-                // Without an issue key, the session is named after haiku's slug, so it blinks
+                // Without an issue key, the session is named after the branch slug, so it blinks
                 // with the branch.
                 ReadoutRow(
                     label: "session", channel: .names, value: readout.session,
@@ -133,10 +134,10 @@ private struct PlanPage: View {
     private func keys(worktree: String, command: String?) -> some View {
         FlowLayout(spacing: 6) {
             if let command {
-                ScreenKey("copy claude command") {
+                ScreenKey("copy launch command") {
                     Pasteboard.copy(command)
                 }
-                .help("Copy the command that starts Claude in this worktree with the same prompt")
+                .help("Copy the command that starts the agent in this worktree with the same prompt")
             }
             ScreenKey("show in finder") {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: worktree)])

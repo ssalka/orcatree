@@ -12,7 +12,7 @@ public struct RunRequest: Equatable, Sendable {
     public var base = ""
     public var model = ""
     public var effort = ""
-    /// --image: the images Claude sees with the prompt, as paths. The app's are copies in its
+    /// --image: the images the agent sees with the prompt, as paths. The app's are copies in its
     /// image folder (see `PromptImages`).
     public var images: [String] = []
     /// --bg: don't switch Orca to the new worktree.
@@ -21,6 +21,12 @@ public struct RunRequest: Equatable, Sendable {
     public var parent: Worktree?
 
     public init() {}
+
+    public var usesCodex: Bool {
+        model == "codex" || model.hasPrefix("codex:")
+    }
+
+    public var agentCommand: String { usesCodex ? "codex" : "claude" }
 
     /// What can start the prompt with a skill. The command line takes a mode's flag or --skill,
     /// but not both, because only one slash command can start the prompt.

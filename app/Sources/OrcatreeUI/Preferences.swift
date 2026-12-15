@@ -19,7 +19,10 @@ public struct EnvironmentSetting: Identifiable, Hashable, Sendable {
         defaultProject,
         EnvironmentSetting(
             name: "ORCATREE_NAMING_MODEL", label: "naming model", fallback: "haiku",
-            help: "The model that names branches."),
+            help: "The model that names branches for Claude runs."),
+        EnvironmentSetting(
+            name: "ORCATREE_CODEX_NAMING_MODEL", label: "codex naming model", fallback: "gpt-6-luna",
+            help: "The model that names branches for Codex runs."),
         EnvironmentSetting(
             name: "ORCATREE_NAMING_TIMEOUT", label: "naming timeout", fallback: "30",
             help: "Seconds to wait for the branch name."),

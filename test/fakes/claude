@@ -8,7 +8,7 @@
 # Optional knobs:
 #   FAKE_CLAUDE_SLUG     the reply to `claude -p` (default: weissman-score-panel)
 #   FAKE_CLAUDE_SLEEP    seconds to wait before replying, to test the naming timeout
-#   FAKE_CLAUDE_FAIL=1   exit 1 without replying
+#   FAKE_CLAUDE_FAIL=1   exit 1 without replying, after printing an error and a hint on stderr
 
 set -u
 : "${FAKE_LOG_DIR:?}"
@@ -36,6 +36,7 @@ case " $* " in
     [ -n "${FAKE_CLAUDE_SLEEP:-}" ] && sleep "$FAKE_CLAUDE_SLEEP"
     if [ "${FAKE_CLAUDE_FAIL:-0}" = 1 ]; then
       echo 'fake claude was told to fail' >&2
+      echo 'Run claude doctor to check your setup' >&2
       exit 1
     fi
     printf '%s\n' "${FAKE_CLAUDE_SLUG-weissman-score-panel}"

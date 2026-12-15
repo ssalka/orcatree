@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#
+# Fake codex for the bats tests. It appends every call to $FAKE_LOG_DIR/codex.log as a JSON array
+# of its arguments, and the folder it ran in to codex-cwd.log. For `codex exec`, which orcatree
+# uses to name the branch, it replies with a canned slug.
+#
+# Optional knobs:
+#   FAKE_CODEX_SLUG     the reply to `codex exec` (default: nucleus-score-panel)
+#   FAKE_CODEX_SLEEP    seconds to wait before replying, to test the naming timeout
+#   FAKE_CODEX_FAIL=1   exit 1 without replying, after printing a session and an error on stderr
+
+set -u
+: "${FAKE_LOG_DIR:?}"
+
+jq -cn '$ARGS.positional' --args -- "$@" >>"$FAKE_LOG_DIR/codex.log"
+pwd -P >>"$FAKE_LOG_DIR/codex-cwd.log"
+
+if [ "${1:-}" = exec ]; then
+  [ -n "${FAKE_CODEX_SLEEP:-}" ] && sleep "$FAKE_CODEX_SLEEP"
+  if [ "${FAKE_CODEX_FAIL:-0}" = 1 ]; then
+    printf 'model: gpt-6-luna\n--------\nuser\nname this\n' >&2
+    echo 'ERROR: fake codex was told to fail' >&2
+    exit 1
+  fi
+  printf '%s\n' "${FAKE_CODEX_SLUG-nucleus-score-panel}"
+fi

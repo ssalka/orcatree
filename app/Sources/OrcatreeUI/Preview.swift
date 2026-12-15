@@ -12,7 +12,7 @@ extension AppModel {
         public var worktrees: [Worktree] = []
         public var notices: [String] = []
         public var detected: IssueReference?
-        /// haiku's slug for the request's prompt.
+        /// haiku's or luna's slug for the request's prompt.
         public var slug: String?
         public var phase: Phase = .idle
         public var step: Step?
@@ -46,6 +46,8 @@ extension AppModel {
             }
         }
         phase = preview.phase
+        // While a run is going, the status line describes the request it started from.
+        if case .working = preview.phase { startedRequest = preview.request }
         step = preview.step
         state = preview.state
         warnings = preview.warnings

@@ -26,9 +26,12 @@ case ":$PATH:" in
     ;;
 esac
 
-for cmd in orca claude jq yq; do
+for cmd in orca jq git yq; do
   command -v "$cmd" >/dev/null 2>&1 || echo "warning: orcatree needs $cmd, which isn't on PATH" >&2
 done
+if ! command -v claude >/dev/null 2>&1 && ! command -v codex >/dev/null 2>&1; then
+  echo "warning: orcatree needs claude or codex on PATH" >&2
+fi
 if command -v yq >/dev/null 2>&1 && ! yq --version 2>&1 | grep -q mikefarah; then
   echo "warning: the yq on PATH isn't mikefarah's yq v4. Install it with: brew install yq" >&2
 fi

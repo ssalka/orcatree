@@ -53,7 +53,7 @@ events() {
   run --separate-stderr bridge doctor
   [ "$status" -eq 0 ]
   jq -e --arg home "$HOME" '.event == "doctor" and (.version | test("^[0-9]")) and .orca == "running"
-    and ([.dependencies[].name] == ["orca", "claude", "jq", "git", "yq"])
+    and ([.dependencies[].name] == ["orca", "claude", "codex", "jq", "git", "yq"])
     and all(.dependencies[]; .problem == null and (.path | startswith("/")))
     and .userConfig == $home + "/.config/orcatree/config.yaml"
     and .promptDir == $home + "/.local/state/orcatree/prompts"
@@ -236,6 +236,14 @@ events() {
   [ -z "$(ls "$TMPDIR")" ]
 }
 
+@test "name with --model codex asks luna, not haiku" {
+  run --separate-stderr piped 'Rework the score panel (ENG-812)' name --model codex
+  [ "$status" -eq 0 ]
+  [ "$output" = '{"event":"name","slug":"nucleus-score-panel"}' ]
+  jq -e '.[0:3] == ["exec", "--model", "gpt-6-luna"]' "$FAKE_LOG_DIR/codex.log"
+  [ ! -s "$FAKE_LOG_DIR/claude.log" ]
+}
+
 @test "name leaves out the key haiku put in anyway" {
   FAKE_CLAUDE_SLUG=eng-812-weissman-score run --separate-stderr piped 'Fix ENG-812' name
   [ "$output" = '{"event":"name","slug":"weissman-score"}' ]
@@ -317,6 +325,13 @@ events() {
   [ "$status" -eq 0 ]
   jq -e '.branch == "eng-812-middle-out-compression"' <<<"$(last_event)"
   [ ! -s "$FAKE_LOG_DIR/claude.log" ]
+}
+
+@test "a Codex plan with --slug uses it and doesn't ask luna" {
+  run --separate-stderr bridge plan --slug middle-out-compression --model codex 'Rework it (ENG-812)'
+  [ "$status" -eq 0 ]
+  jq -e '.branch == "eng-812-middle-out-compression"' <<<"$(last_event)"
+  [ ! -s "$FAKE_LOG_DIR/codex.log" ]
 }
 
 @test "a --slug that isn't a slug is ignored, and haiku is asked" {

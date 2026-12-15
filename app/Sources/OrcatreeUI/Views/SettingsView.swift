@@ -53,16 +53,19 @@ public struct SettingsView: View {
         .tint(Theme.accent)
     }
 
+    /// Only the picked agent's tools count, as for the header's lamp: an agent you don't use can
+    /// be missing.
     private var toolsNote: String {
         guard let doctor = model.doctor else { return "Looking for them." }
-        return doctor.problem == nil
-            ? "A run needs all five on PATH. They were found with your shell's PATH."
-            : "A run needs all five on PATH. After installing one, come back to this window and it's checked again."
+        let agent = model.request.agentCommand
+        return doctor.missingTool(for: agent) == nil
+            ? "A run needs Orca, jq, git, yq and the agent you pick. Everything a \(agent) run needs was found with your shell's PATH."
+            : "A run needs Orca, jq, git, yq and the agent you pick. After installing a tool, come back to this window to check again."
     }
 
     private var modesNote: String {
         if model.modes.isEmpty {
-            return "No modes yet. A mode is a flag that starts the prompt with a skill's slash command. Define them in your config, or in a repo's .orcatree.yaml."
+            return "No modes yet. A mode starts the prompt with a skill. Define them in your config or in a repo's .orcatree.yaml."
         }
         if let project = model.modeList?.project {
             return "The modes in \(project). When both files define a mode, the repo's wins."
